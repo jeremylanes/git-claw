@@ -1,5 +1,11 @@
 # Changelog
 
+## [v0.7.1] - 2026-12-02
+
+### Bug Fixes
+
+- **init,ci**: never add .venv cache for pyenv projects and fix macOS Bash 3.2 shell-hook test
+
 ## [v0.7.0] - 2026-12-02
 
 ### Features
