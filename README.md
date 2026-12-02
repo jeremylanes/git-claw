@@ -20,7 +20,8 @@ When developers or autonomous AI coding agents work on multiple Git branches con
 `git-claw` eliminates this friction through deterministic workspace isolation:
 
 - **Deterministic Slot IDs**: Assigns the lowest available sequential numeric slot (`1, 2, 3...`) per active worktree under an advisory file lock.
-- **Collision-Free Port Offsets**: Computes shifted ports deterministically (`Effective Port = Base Port + Slot ID`) while preserving shared client service ports.
+- **Collision-Free Port Offsets**: Computes shifted ports deterministically (`Effective Port = Base Port + Slot ID`) while preserving shared client service ports, with automatic framework default inference (Django, Vite, Rails, Node) and a non-invasive Python `sitecustomize.py` shim that adapts `manage.py runserver` default ports per slot.
+- **Automatic Shell `.env.worktree` Activation**: `git claw shell-hook` (Bash, Zsh, Fish) automatically exports `.env.worktree` variables and prepends `CLAW_PYTHONPATH` on directory entry and restores the environment cleanly on exit.
 - **Per-Slot Test Database Isolation**: Injects `TEST_DATABASE_NAME` and `CLAW_TEST_DB` (`test_<db>_slot_<id>`) into `.env.worktree`, copied `.env` files, and Docker Compose overrides.
 - **Docker Compose Interoperability**: Generates `docker-compose.override.yml` automatically, resetting fixed container names (`container_name: !reset`), attaching shared networks, and disabling shared services with `scale: 0`.
 - **Environment Auto-Propagation**: Detects and propagates `pyenv` (`.python-version` + `PYENV_VERSION`), `uv`/`venv` (`.venv` symlink + `VIRTUAL_ENV`/`PATH`), `.node-version`, `.nvmrc`, and `.envrc`.

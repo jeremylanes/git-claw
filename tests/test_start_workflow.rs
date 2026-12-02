@@ -190,3 +190,62 @@ directories = [".venv"]
     assert!(env_content.contains(&format!("VIRTUAL_ENV={}/.venv", wt_path.display())));
     assert!(env_content.contains(&format!("PATH={}/.venv/bin:$PATH", wt_path.display())));
 }
+
+#[test]
+fn test_start_worktree_infers_django_port_when_config_ports_empty() {
+    let (repo_dir, wt_parent) = setup_git_repo_with_config();
+    let repo_path = repo_dir.path();
+
+    // Overwrite .git-claw.toml with NO [ports] section
+    let config_content = format!(
+        r#"
+[project]
+main_branch = "main"
+worktree_root = "{}"
+"#,
+        wt_parent.path().display()
+    );
+    fs::write(repo_path.join(".git-claw.toml"), config_content).expect("write config");
+
+    // Add Django monorepo manage.py
+    fs::create_dir_all(repo_path.join("backend/src")).expect("create backend/src");
+    fs::write(
+        repo_path.join("backend/src/manage.py"),
+        "#!/usr/bin/env python\n",
+    )
+    .expect("write manage.py");
+
+    let slot1 = start_worktree(StartOptions {
+        branch_type: BranchType::Feature,
+        name: "slot-one",
+        isolated: false,
+        repo_root: Some(repo_path),
+    })
+    .expect("starts slot 1");
+    assert_eq!(slot1, 1);
+
+    let env1 = fs::read_to_string(wt_parent.path().join("slot-one/.env.worktree"))
+        .expect("reads slot 1 env");
+    assert!(
+        env1.contains("PORT=8001"),
+        "expected PORT=8001 in slot 1 .env.worktree, got:\n{}",
+        env1
+    );
+
+    let slot2 = start_worktree(StartOptions {
+        branch_type: BranchType::Feature,
+        name: "slot-two",
+        isolated: false,
+        repo_root: Some(repo_path),
+    })
+    .expect("starts slot 2");
+    assert_eq!(slot2, 2);
+
+    let env2 = fs::read_to_string(wt_parent.path().join("slot-two/.env.worktree"))
+        .expect("reads slot 2 env");
+    assert!(
+        env2.contains("PORT=8002"),
+        "expected PORT=8002 in slot 2 .env.worktree, got:\n{}",
+        env2
+    );
+}

@@ -96,6 +96,142 @@ git() {
         command git "$@"
     fi
 }
+
+_claw_auto_env() {
+    local _dir="$PWD"
+    local _env_file=""
+    while [ -n "$_dir" ]; do
+        if [ -f "$_dir/.env.worktree" ]; then
+            _env_file="$_dir/.env.worktree"
+            break
+        fi
+        if [ "$_dir" = "/" ]; then
+            break
+        fi
+        _dir="${_dir%/*}"
+        [ -z "$_dir" ] && _dir="/"
+    done
+
+    if [ "$_env_file" = "${_CLAW_ACTIVE_ENV_FILE:-}" ]; then
+        return 0
+    fi
+
+    if [ -n "${_CLAW_ACTIVE_VARS:-}" ]; then
+        local _v
+        local _rest="$_CLAW_ACTIVE_VARS"
+        while [ -n "$_rest" ]; do
+            _v="${_rest%% *}"
+            unset "$_v"
+            case "$_rest" in
+                *" "*) _rest="${_rest#* }" ;;
+                *) _rest="" ;;
+            esac
+        done
+        _CLAW_ACTIVE_VARS=""
+    fi
+
+    if [ "${_CLAW_HAS_PREV_PYTHONPATH:-0}" = "1" ]; then
+        if [ "${_CLAW_HAD_PYTHONPATH:-0}" = "1" ]; then
+            export PYTHONPATH="$_CLAW_PREV_PYTHONPATH"
+        else
+            unset PYTHONPATH
+        fi
+        unset _CLAW_HAS_PREV_PYTHONPATH _CLAW_HAD_PYTHONPATH _CLAW_PREV_PYTHONPATH
+    fi
+
+    if [ "${_CLAW_HAS_PREV_PATH:-0}" = "1" ]; then
+        export PATH="$_CLAW_PREV_PATH"
+        unset _CLAW_HAS_PREV_PATH _CLAW_PREV_PATH
+    fi
+
+    _CLAW_ACTIVE_ENV_FILE="$_env_file"
+    if [ -z "$_env_file" ]; then
+        return 0
+    fi
+
+    local _cr
+    _cr="$(printf '\r')"
+    local _line _key _val _venv_bin
+    while IFS= read -r _line || [ -n "$_line" ]; do
+        _line="${_line%"$_cr"}"
+        _line="${_line#"${_line%%[![:space:]]*}"}"
+        case "$_line" in
+            ""|\#*) continue ;;
+            *=*) ;;
+            *) continue ;;
+        esac
+        _key="${_line%%=*}"
+        _val="${_line#*=}"
+        _key="${_key%"${_key##*[![:space:]]}"}"
+        case "$_key" in
+            [A-Za-z_]*) ;;
+            *) continue ;;
+        esac
+        case "$_key" in
+            *[!A-Za-z0-9_]*) continue ;;
+        esac
+        case "$_val" in
+            \"*\") _val="${_val#\"}"; _val="${_val%\"}" ;;
+            \'*\') _val="${_val#\'}"; _val="${_val%\'}" ;;
+        esac
+        if [ "$_key" = "PATH" ]; then
+            _venv_bin="${_val%:\$PATH}"
+            _venv_bin="${_venv_bin%:\$\{PATH\}}"
+            if [ -n "$_venv_bin" ]; then
+                if [ "${_CLAW_HAS_PREV_PATH:-0}" != "1" ]; then
+                    _CLAW_PREV_PATH="$PATH"
+                    _CLAW_HAS_PREV_PATH=1
+                fi
+                export PATH="${_venv_bin}:${PATH}"
+            fi
+            continue
+        fi
+        if [ "$_key" = "PYTHONPATH" ]; then
+            continue
+        fi
+        export "$_key=$_val"
+        if [ -n "${_CLAW_ACTIVE_VARS:-}" ]; then
+            _CLAW_ACTIVE_VARS="$_CLAW_ACTIVE_VARS $_key"
+        else
+            _CLAW_ACTIVE_VARS="$_key"
+        fi
+    done < "$_env_file"
+
+    if [ -n "${CLAW_PYTHONPATH:-}" ]; then
+        _CLAW_HAS_PREV_PYTHONPATH=1
+        if [ "${PYTHONPATH+x}" = "x" ]; then
+            _CLAW_HAD_PYTHONPATH=1
+            _CLAW_PREV_PYTHONPATH="$PYTHONPATH"
+            if [ -n "$PYTHONPATH" ]; then
+                export PYTHONPATH="${CLAW_PYTHONPATH}:${PYTHONPATH}"
+            else
+                export PYTHONPATH="$CLAW_PYTHONPATH"
+            fi
+        else
+            _CLAW_HAD_PYTHONPATH=0
+            export PYTHONPATH="$CLAW_PYTHONPATH"
+        fi
+    fi
+}
+
+if [ -n "${ZSH_VERSION:-}" ]; then
+    case " ${chpwd_functions[*]} " in
+        *" _claw_auto_env "*) ;;
+        *) chpwd_functions+=(_claw_auto_env) ;;
+    esac
+elif [ -n "${BASH_VERSION:-}" ]; then
+    case ";${PROMPT_COMMAND:-};" in
+        *";_claw_auto_env;"*|*";_claw_auto_env "*) ;;
+        *)
+            if [ -n "${PROMPT_COMMAND:-}" ]; then
+                PROMPT_COMMAND="_claw_auto_env;${PROMPT_COMMAND}"
+            else
+                PROMPT_COMMAND="_claw_auto_env"
+            fi
+            ;;
+    esac
+fi
+_claw_auto_env
 "#
     .to_string()
 }
@@ -185,6 +321,112 @@ function git
         command git $argv
     end
 end
+
+function _claw_auto_env --on-variable PWD
+    set -l dir "$PWD"
+    set -l env_file ""
+    while test -n "$dir"
+        if test -f "$dir/.env.worktree"
+            set env_file "$dir/.env.worktree"
+            break
+        end
+        if test "$dir" = "/"
+            break
+        end
+        set dir (string replace -r '/[^/]*$' '' -- "$dir")
+        if test -z "$dir"
+            set dir "/"
+        end
+    end
+
+    if test "$env_file" = "$_CLAW_ACTIVE_ENV_FILE"
+        return 0
+    end
+
+    if set -q _CLAW_ACTIVE_VARS
+        for _v in $_CLAW_ACTIVE_VARS
+            set -e "$_v"
+        end
+        set -e _CLAW_ACTIVE_VARS
+    end
+
+    if test "$_CLAW_HAS_PREV_PYTHONPATH" = "1"
+        if test "$_CLAW_HAD_PYTHONPATH" = "1"
+            set -gx PYTHONPATH $_CLAW_PREV_PYTHONPATH
+        else
+            set -e PYTHONPATH
+        end
+        set -e _CLAW_HAS_PREV_PYTHONPATH
+        set -e _CLAW_HAD_PYTHONPATH
+        set -e _CLAW_PREV_PYTHONPATH
+    end
+
+    if test "$_CLAW_HAS_PREV_PATH" = "1"
+        set -gx PATH $_CLAW_PREV_PATH
+        set -e _CLAW_HAS_PREV_PATH
+        set -e _CLAW_PREV_PATH
+    end
+
+    set -g _CLAW_ACTIVE_ENV_FILE "$env_file"
+    if test -z "$env_file"
+        return 0
+    end
+
+    while read -l _line
+        set _line (string trim -- (string replace -r '\r$' '' -- "$_line"))
+        if test -z "$_line"; or string match -qr '^#' -- "$_line"
+            continue
+        end
+        if not string match -q '*=*' -- "$_line"
+            continue
+        end
+        set -l _parts (string split -m 1 '=' -- "$_line")
+        set -l _key (string trim -- "$_parts[1]")
+        set -l _val "$_parts[2]"
+        if not string match -qr '^[A-Za-z_][A-Za-z0-9_]*$' -- "$_key"
+            continue
+        end
+        if string match -qr '^".*"$' -- "$_val"
+            set _val (string sub -s 2 -e -1 -- "$_val")
+        else if string match -qr "^'.*'\$" -- "$_val"
+            set _val (string sub -s 2 -e -1 -- "$_val")
+        end
+        if test "$_key" = "PATH"
+            set -l _venv_bin (string replace -r ':\$\{?PATH\}?$' '' -- "$_val")
+            if test -n "$_venv_bin"
+                if test "$_CLAW_HAS_PREV_PATH" != "1"
+                    set -g _CLAW_PREV_PATH $PATH
+                    set -g _CLAW_HAS_PREV_PATH 1
+                end
+                set -gx PATH "$_venv_bin" $PATH
+            end
+            continue
+        end
+        if test "$_key" = "PYTHONPATH"
+            continue
+        end
+        set -gx "$_key" "$_val"
+        set -ga _CLAW_ACTIVE_VARS "$_key"
+    end < "$env_file"
+
+    if test -n "$CLAW_PYTHONPATH"
+        set -g _CLAW_HAS_PREV_PYTHONPATH 1
+        if set -q PYTHONPATH
+            set -g _CLAW_HAD_PYTHONPATH 1
+            set -g _CLAW_PREV_PYTHONPATH $PYTHONPATH
+            set -l _existing (string join ':' -- $PYTHONPATH)
+            if test -n "$_existing"
+                set -gx PYTHONPATH "$CLAW_PYTHONPATH:$_existing"
+            else
+                set -gx PYTHONPATH "$CLAW_PYTHONPATH"
+            end
+        else
+            set -g _CLAW_HAD_PYTHONPATH 0
+            set -gx PYTHONPATH "$CLAW_PYTHONPATH"
+        end
+    end
+end
+_claw_auto_env
 "#
     .to_string()
 }

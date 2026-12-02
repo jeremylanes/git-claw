@@ -144,3 +144,35 @@ fn test_run_command_unknown_worktree_fails() {
         .failure()
         .code(1);
 }
+
+#[test]
+fn test_run_command_prepends_claw_pythonpath() {
+    let (repo_dir, _wt_parent) = setup_repo();
+    let repo_path = repo_dir.path();
+
+    start_worktree(StartOptions {
+        branch_type: BranchType::Feature,
+        name: "py-shim-run",
+        isolated: false,
+        repo_root: Some(repo_path),
+    })
+    .expect("start py-shim-run");
+
+    let mut cmd = Command::cargo_bin("git-claw").expect("binary");
+    cmd.current_dir(repo_path)
+        .env("PYTHONPATH", "/existing/python/lib")
+        .args([
+            "run",
+            "py-shim-run",
+            "sh",
+            "-c",
+            "echo PY=$PYTHONPATH DEF=$CLAW_DEFAULT_PORT PORT=$PORT",
+        ])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains(
+            "runtime/python:/existing/python/lib",
+        ))
+        .stdout(predicate::str::contains("DEF=3001"))
+        .stdout(predicate::str::contains("PORT=3001"));
+}

@@ -1,0 +1,35 @@
+# tickets.toml — epic-universal-runtime-port-isolation child stories
+# Managed by BMad Method. Order below is build order.
+
+[[entry]]
+id = 1
+type = "story"
+title = "Monorepo environment scanning and framework default port inference"
+description = "Infer default application ports (Django manage.py, bin/* ${PORT:-XXXX}, Vite, Rails, Node) and scan monorepo subdirectories for .python-version/uv.lock/.venv/.nvmrc in init and as zero-config fallback in start."
+verify = "Unit and integration tests verify Django monorepo detection in init and automatic PORT=8001 assignment on start even when .git-claw.toml has no [ports] section."
+covers = ["FR-2", "FR-10"]
+after = []
+hitl = false
+risk = "low"
+
+[[entry]]
+id = 2
+type = "story"
+title = "Non-invasive Python/Django runtime port shim and CLAW_DEFAULT_PORT injection"
+description = "Generate ~/.git-claw/runtime/python/sitecustomize.py (overridable via GIT_CLAW_HOME) that patches Django runserver default_port from CLAW_DEFAULT_PORT/PORT inside active slots, and inject CLAW_DEFAULT_PORT, PORT, and CLAW_PYTHONPATH into .env.worktree and git claw run."
+verify = "Unit and integration tests run a real python subprocess simulating Django runserver with PYTHONPATH=CLAW_PYTHONPATH and verify default_port switches to slot port while explicit CLI args still win."
+covers = ["FR-2", "FR-3"]
+after = [1]
+hitl = false
+risk = "medium"
+
+[[entry]]
+id = 3
+type = "story"
+title = "Automatic .env.worktree shell activation in bash, zsh, and fish hooks"
+description = "Enhance git claw shell-hook for bash, zsh, and fish to walk upward from PWD for .env.worktree on startup and directory change, export worktree variables, prepend CLAW_PYTHONPATH safely, and unload/restore cleanly on exit."
+verify = "Shell integration tests execute bash and fish hooks entering a worktree subdirectory, verify PORT/CLAW_SLOT_ID/PYTHONPATH are exported, and verify clean restoration upon leaving."
+covers = ["FR-8"]
+after = [2]
+hitl = false
+risk = "medium"

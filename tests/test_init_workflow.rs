@@ -292,3 +292,102 @@ fn test_init_interactive_detects_master_branch_default() {
         .expect("parse config");
     assert_eq!(config.main_branch(), "master");
 }
+
+#[test]
+fn test_scan_framework_ports_django_monorepo_and_bin_scripts() {
+    use git_claw::workflow::init::scan_framework_ports;
+
+    // 1. Django monorepo with backend/src/manage.py -> PORT=8000
+    let django_dir = tempdir().expect("django tempdir");
+    fs::create_dir_all(django_dir.path().join("backend/src")).expect("create backend/src");
+    fs::write(
+        django_dir.path().join("backend/src/manage.py"),
+        "#!/usr/bin/env python\n",
+    )
+    .expect("write manage.py");
+
+    let ports = scan_framework_ports(django_dir.path());
+    assert_eq!(ports.get("PORT"), Some(&8000));
+
+    // 2. Script in backend/bin/up with ${PORT:-8080} and ${APP_PORT:-9090}
+    let script_dir = tempdir().expect("script tempdir");
+    fs::create_dir_all(script_dir.path().join("backend/bin")).expect("create backend/bin");
+    fs::write(
+        script_dir.path().join("backend/bin/up"),
+        "#!/bin/sh\npython manage.py runserver 0.0.0.0:${PORT:-8080}\n# ${APP_PORT:-9090}\n",
+    )
+    .expect("write bin/up");
+    fs::write(script_dir.path().join("backend/manage.py"), "").expect("write manage.py");
+
+    let script_ports = scan_framework_ports(script_dir.path());
+    assert_eq!(script_ports.get("PORT"), Some(&8080));
+    assert_eq!(script_ports.get("APP_PORT"), Some(&9090));
+
+    // 3. Vite + package.json -> VITE_PORT=5173 and PORT=3000
+    let vite_dir = tempdir().expect("vite tempdir");
+    fs::write(vite_dir.path().join("vite.config.ts"), "export default {}").expect("vite config");
+    fs::write(vite_dir.path().join("package.json"), "{}").expect("package.json");
+
+    let vite_ports = scan_framework_ports(vite_dir.path());
+    assert_eq!(vite_ports.get("VITE_PORT"), Some(&5173));
+    assert_eq!(vite_ports.get("PORT"), Some(&3000));
+
+    // 4. Bare directory -> empty
+    let bare_dir = tempdir().expect("bare tempdir");
+    assert!(scan_framework_ports(bare_dir.path()).is_empty());
+}
+
+#[test]
+fn test_init_workflow_django_monorepo_detects_ports_and_pyenv() {
+    let repo = setup_repo();
+    let repo_path = repo.path();
+
+    fs::create_dir_all(repo_path.join("backend/src")).expect("create backend/src");
+    fs::write(
+        repo_path.join("backend/src/manage.py"),
+        "#!/usr/bin/env python\n",
+    )
+    .expect("write manage.py");
+    fs::write(repo_path.join("backend/.python-version"), "3.14.0\n")
+        .expect("write backend/.python-version");
+    fs::create_dir_all(repo_path.join("backend/.venv")).expect("create backend/.venv");
+
+    run_init_workflow(InitOptions {
+        yes: true,
+        repo_root: Some(repo_path),
+    })
+    .expect("init succeeds");
+
+    let config =
+        Config::load_or_default(&repo_path.join(".git-claw.toml"), "monorepo").expect("parse");
+    assert_eq!(config.ports.get("PORT"), Some(&8000));
+    assert_eq!(config.environment.r#type.as_deref(), Some("pyenv"));
+    assert_eq!(config.environment.name.as_deref(), Some("3.14.0"));
+    assert!(config
+        .environment
+        .copy_files
+        .contains(&"backend/.python-version".to_string()));
+    assert!(config
+        .cache
+        .directories
+        .contains(&"backend/.venv".to_string()));
+}
+
+#[test]
+fn test_init_workflow_does_not_overwrite_explicit_env_port_with_framework_default() {
+    let repo = setup_repo();
+    let repo_path = repo.path();
+
+    fs::write(repo_path.join(".env"), "PORT=8123\n").expect("write .env");
+    fs::write(repo_path.join("manage.py"), "#!/usr/bin/env python\n").expect("write manage.py");
+
+    run_init_workflow(InitOptions {
+        yes: true,
+        repo_root: Some(repo_path),
+    })
+    .expect("init succeeds");
+
+    let config =
+        Config::load_or_default(&repo_path.join(".git-claw.toml"), "explicit-repo").expect("parse");
+    assert_eq!(config.ports.get("PORT"), Some(&8123));
+}

@@ -423,3 +423,213 @@ echo "AFTER_CD: " (pwd)
         stdout
     );
 }
+
+#[test]
+fn test_shell_hook_auto_env_in_bash() {
+    let wt_dir = tempdir().expect("wt dir");
+    let backend_dir = wt_dir.path().join("backend/src");
+    let outside_dir = tempdir().expect("outside dir");
+    fs::create_dir_all(&backend_dir).expect("create backend/src");
+
+    let env_content = format!(
+        "# generated\nCLAW_SLOT_ID=2\nPORT=8002\nCLAW_DEFAULT_PORT=8002\nCLAW_PYTHONPATH=/tmp/claw-shim\nPATH={}/.venv/bin:$PATH\n",
+        wt_dir.path().display()
+    );
+    fs::write(wt_dir.path().join(".env.worktree"), env_content).expect("write .env.worktree");
+
+    let hook_script = generate_shell_hook("bash");
+    assert!(hook_script.contains("_claw_auto_env"));
+    assert!(hook_script.contains("chpwd_functions"));
+    assert!(hook_script.contains("PROMPT_COMMAND"));
+
+    let test_script = format!(
+        r#"
+export PYTHONPATH="/existing/py"
+{}
+
+cd "{}"
+eval "$PROMPT_COMMAND"
+echo "IN_SLOT=$CLAW_SLOT_ID"
+echo "IN_PORT=$PORT"
+echo "IN_DEF=$CLAW_DEFAULT_PORT"
+echo "IN_PY=$PYTHONPATH"
+echo "IN_PATH_HAS_LITERAL=$(case "$PATH" in *'$PATH'*) echo YES ;; *) echo NO ;; esac)"
+
+cd "{}"
+eval "$PROMPT_COMMAND"
+echo "OUT_SLOT=${{CLAW_SLOT_ID:-UNSET}}"
+echo "OUT_PORT=${{PORT:-UNSET}}"
+echo "OUT_DEF=${{CLAW_DEFAULT_PORT:-UNSET}}"
+echo "OUT_PY=${{PYTHONPATH:-UNSET}}"
+"#,
+        hook_script,
+        backend_dir.display(),
+        outside_dir.path().display()
+    );
+
+    let output = StdCommand::new("bash")
+        .args(["-c", &test_script])
+        .output()
+        .expect("run bash");
+
+    assert!(
+        output.status.success(),
+        "bash failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        stdout.contains("IN_SLOT=2"),
+        "expected IN_SLOT=2, got:\n{}",
+        stdout
+    );
+    assert!(
+        stdout.contains("IN_PORT=8002"),
+        "expected IN_PORT=8002, got:\n{}",
+        stdout
+    );
+    assert!(
+        stdout.contains("IN_DEF=8002"),
+        "expected IN_DEF=8002, got:\n{}",
+        stdout
+    );
+    assert!(
+        stdout.contains("IN_PY=/tmp/claw-shim:/existing/py"),
+        "expected prepended PYTHONPATH, got:\n{}",
+        stdout
+    );
+    assert!(
+        stdout.contains("IN_PATH_HAS_LITERAL=NO"),
+        "PATH must not contain literal $PATH, got:\n{}",
+        stdout
+    );
+    assert!(
+        stdout.contains("OUT_SLOT=UNSET"),
+        "expected OUT_SLOT=UNSET, got:\n{}",
+        stdout
+    );
+    assert!(
+        stdout.contains("OUT_PORT=UNSET"),
+        "expected OUT_PORT=UNSET, got:\n{}",
+        stdout
+    );
+    assert!(
+        stdout.contains("OUT_DEF=UNSET"),
+        "expected OUT_DEF=UNSET, got:\n{}",
+        stdout
+    );
+    assert!(
+        stdout.contains("OUT_PY=/existing/py"),
+        "expected restored PYTHONPATH, got:\n{}",
+        stdout
+    );
+}
+
+#[test]
+fn test_shell_hook_auto_env_in_fish() {
+    if StdCommand::new("fish").arg("--version").output().is_err() {
+        return;
+    }
+
+    let wt_dir = tempdir().expect("wt dir");
+    let backend_dir = wt_dir.path().join("backend/src");
+    let outside_dir = tempdir().expect("outside dir");
+    fs::create_dir_all(&backend_dir).expect("create backend/src");
+
+    let env_content = format!(
+        "# generated\nCLAW_SLOT_ID=3\nPORT=8003\nCLAW_DEFAULT_PORT=8003\nCLAW_PYTHONPATH=/tmp/claw-shim-fish\nPATH={}/.venv/bin:$PATH\n",
+        wt_dir.path().display()
+    );
+    fs::write(wt_dir.path().join(".env.worktree"), env_content).expect("write .env.worktree");
+
+    let hook_script = generate_shell_hook("fish");
+    assert!(hook_script.contains("function _claw_auto_env --on-variable PWD"));
+
+    let test_script = format!(
+        r#"
+set -gx PYTHONPATH "/existing/fish-py"
+{}
+
+cd "{}"
+echo "IN_SLOT=$CLAW_SLOT_ID"
+echo "IN_PORT=$PORT"
+echo "IN_DEF=$CLAW_DEFAULT_PORT"
+echo "IN_PY=$PYTHONPATH"
+
+cd "{}"
+if set -q CLAW_SLOT_ID
+    echo "OUT_SLOT=$CLAW_SLOT_ID"
+else
+    echo "OUT_SLOT=UNSET"
+end
+if set -q PORT
+    echo "OUT_PORT=$PORT"
+else
+    echo "OUT_PORT=UNSET"
+end
+if set -q CLAW_DEFAULT_PORT
+    echo "OUT_DEF=$CLAW_DEFAULT_PORT"
+else
+    echo "OUT_DEF=UNSET"
+end
+echo "OUT_PY=$PYTHONPATH"
+"#,
+        hook_script,
+        backend_dir.display(),
+        outside_dir.path().display()
+    );
+
+    let output = StdCommand::new("fish")
+        .args(["-c", &test_script])
+        .output()
+        .expect("run fish");
+
+    assert!(
+        output.status.success(),
+        "fish failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        stdout.contains("IN_SLOT=3"),
+        "expected IN_SLOT=3, got:\n{}",
+        stdout
+    );
+    assert!(
+        stdout.contains("IN_PORT=8003"),
+        "expected IN_PORT=8003, got:\n{}",
+        stdout
+    );
+    assert!(
+        stdout.contains("IN_DEF=8003"),
+        "expected IN_DEF=8003, got:\n{}",
+        stdout
+    );
+    assert!(
+        stdout.contains("IN_PY=/tmp/claw-shim-fish:/existing/fish-py"),
+        "expected prepended PYTHONPATH, got:\n{}",
+        stdout
+    );
+    assert!(
+        stdout.contains("OUT_SLOT=UNSET"),
+        "expected OUT_SLOT=UNSET, got:\n{}",
+        stdout
+    );
+    assert!(
+        stdout.contains("OUT_PORT=UNSET"),
+        "expected OUT_PORT=UNSET, got:\n{}",
+        stdout
+    );
+    assert!(
+        stdout.contains("OUT_DEF=UNSET"),
+        "expected OUT_DEF=UNSET, got:\n{}",
+        stdout
+    );
+    assert!(
+        stdout.contains("OUT_PY=/existing/fish-py"),
+        "expected restored PYTHONPATH, got:\n{}",
+        stdout
+    );
+}

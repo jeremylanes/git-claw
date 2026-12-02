@@ -9,6 +9,7 @@ pub mod herdr;
 pub mod hook;
 pub mod lock;
 pub mod registry;
+pub mod runtime;
 pub mod worktree;
 
 pub use docker::generate_docker_compose_override;
@@ -25,4 +26,5 @@ pub use hook::{
 };
 pub use lock::SlotLock;
 pub use registry::{SlotRecord, SlotRegistry};
+pub use runtime::{ensure_python_runtime_shim, resolve_runtime_python_dir};
 pub use worktree::{create_worktree, delete_branch, remove_worktree};

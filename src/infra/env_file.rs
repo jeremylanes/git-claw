@@ -94,11 +94,37 @@ pub fn format_slot_test_db_name(base_name: &str, slot_id: u32) -> String {
     format!("test_{}_slot_{}", normalized, slot_id)
 }
 
+/// Selects the primary application port from calculated effective ports.
+///
+/// Lookup priority: `PORT`, `APP_PORT`, `PORT_WEB`, `WEB_PORT`, then the first
+/// entry in `effective_ports`.
+///
+/// # Examples
+///
+/// ```
+/// use git_claw::infra::env_file::select_primary_port;
+/// use std::collections::BTreeMap;
+///
+/// let mut ports = BTreeMap::new();
+/// ports.insert("PORT_WEB".to_string(), 3001);
+/// ports.insert("APP_PORT".to_string(), 8001);
+/// assert_eq!(select_primary_port(&ports), Some(8001));
+/// ```
+pub fn select_primary_port(effective_ports: &BTreeMap<String, u16>) -> Option<u16> {
+    for candidate in ["PORT", "APP_PORT", "PORT_WEB", "WEB_PORT"] {
+        if let Some(&port) = effective_ports.get(candidate) {
+            return Some(port);
+        }
+    }
+    effective_ports.values().next().copied()
+}
+
 /// Generates `.env.worktree` inside the worktree directory.
 ///
 /// Injects slot ID, worktree name and path, Docker Compose project name,
 /// isolated test database names (`TEST_DATABASE_NAME`, `CLAW_TEST_DB`),
-/// calculated dynamic ports, optional Python runtime environment (`PYENV_VERSION`),
+/// calculated dynamic ports, primary port shimming variables (`CLAW_DEFAULT_PORT`,
+/// `PORT`, `CLAW_PYTHONPATH`), optional Python runtime environment (`PYENV_VERSION`),
 /// and virtualenv variables (`VIRTUAL_ENV`, `PATH`) when `.venv` is present.
 ///
 /// # Examples
@@ -147,6 +173,16 @@ pub fn write_env_worktree(
 
     for (key, port) in effective_ports {
         lines.push(format!("{}={}", key, port));
+    }
+
+    if let Some(primary_port) = select_primary_port(effective_ports) {
+        lines.push(format!("CLAW_DEFAULT_PORT={}", primary_port));
+        if !effective_ports.contains_key("PORT") {
+            lines.push(format!("PORT={}", primary_port));
+        }
+        if let Ok(shim_dir) = crate::infra::runtime::ensure_python_runtime_shim() {
+            lines.push(format!("CLAW_PYTHONPATH={}", shim_dir.display()));
+        }
     }
 
     if let Some(env) = environment {

@@ -115,3 +115,22 @@ fn test_update_env_content_with_ports_db_isolation() {
     assert!(updated_slot2.contains("TEST_DATABASE_NAME=test_tune_slot_2"));
     assert!(!updated_slot2.contains("test_tune_slot_1"));
 }
+
+#[test]
+fn test_write_env_worktree_emits_claw_default_port_and_pythonpath() {
+    let dir = tempdir().expect("tempdir");
+    let worktree_path = dir.path().join("worktree-shim");
+    fs::create_dir_all(&worktree_path).expect("creates dir");
+
+    let mut ports = BTreeMap::new();
+    ports.insert("APP_PORT".to_string(), 8001);
+
+    write_env_worktree(&worktree_path, "my-repo", "shim-wt", 1, &ports, None)
+        .expect("writes env worktree");
+
+    let content = fs::read_to_string(worktree_path.join(".env.worktree")).expect("reads env");
+    assert!(content.contains("APP_PORT=8001"));
+    assert!(content.contains("CLAW_DEFAULT_PORT=8001"));
+    assert!(content.contains("PORT=8001"));
+    assert!(content.contains("CLAW_PYTHONPATH="));
+}

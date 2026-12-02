@@ -271,10 +271,194 @@ fn scan_compose_network(content: &str) -> Option<String> {
     None
 }
 
-/// Scans repository root for runtime environments (`pyenv`, `uv`, `venv`),
-/// version files, and cache directories to share.
+/// Directories skipped during repository scanning for framework ports.
+const SKIP_SCAN_DIRS: &[&str] = &[
+    "target",
+    "node_modules",
+    ".venv",
+    "venv",
+    "vendor",
+    ".git",
+    ".ruff_cache",
+    ".idea",
+    "__pycache__",
+];
+
+/// Common first-level monorepo subdirectories scanned for runtime environment files.
+const MONOREPO_ENV_DIRS: &[&str] = &["backend", "api", "server", "app", "web", "frontend"];
+
+/// Scans a shell/script file for `${PORT:-<digits>}` or `${APP_PORT:-<digits>}` defaults.
+fn extract_script_default_ports(content: &str, ports: &mut BTreeMap<String, u16>) {
+    for line in content.lines() {
+        let mut slice = line;
+        while let Some(start_idx) = slice.find("${") {
+            let after_start = &slice[start_idx + 2..];
+            let Some(end_idx) = after_start.find('}') else {
+                break;
+            };
+            let expr = &after_start[..end_idx];
+            if let Some((var_name, default_val)) = expr.split_once(":-") {
+                let var_name = var_name.trim();
+                let default_val = default_val.trim();
+                if matches!(var_name, "PORT" | "APP_PORT") && !ports.contains_key(var_name) {
+                    if let Ok(port) = default_val.parse::<u16>() {
+                        if port > 0 {
+                            ports.insert(var_name.to_string(), port);
+                        }
+                    }
+                }
+            }
+            slice = &after_start[end_idx + 1..];
+        }
+    }
+}
+
+/// Scans `bin/` and `<subdir>/bin/` (up to depth 2) for script port defaults.
+fn scan_bin_script_ports(root: &Path, ports: &mut BTreeMap<String, u16>) {
+    let mut bin_dirs = Vec::new();
+    let root_bin = root.join("bin");
+    if root_bin.is_dir() {
+        bin_dirs.push(root_bin);
+    }
+
+    if let Ok(entries) = fs::read_dir(root) {
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if !path.is_dir() {
+                continue;
+            }
+            let name = entry.file_name();
+            let name_str = name.to_string_lossy();
+            if name_str.starts_with('.') || SKIP_SCAN_DIRS.contains(&name_str.as_ref()) {
+                continue;
+            }
+            let sub_bin = path.join("bin");
+            if sub_bin.is_dir() {
+                bin_dirs.push(sub_bin);
+            }
+        }
+    }
+
+    bin_dirs.sort();
+    for bin_dir in bin_dirs {
+        let Ok(entries) = fs::read_dir(bin_dir) else {
+            continue;
+        };
+        let mut files: Vec<PathBuf> = entries
+            .flatten()
+            .map(|e| e.path())
+            .filter(|p| p.is_file())
+            .collect();
+        files.sort();
+        for file in files {
+            if let Ok(content) = fs::read_to_string(&file) {
+                extract_script_default_ports(&content, ports);
+            }
+        }
+    }
+}
+
+/// Infers default application ports from framework files and `bin/` scripts up to depth 3.
 ///
-/// Returns detected `EnvironmentConfig` and an optional cache directory name to share (e.g. `".venv"`).
+/// Detects:
+/// - `${PORT:-<digits>}` and `${APP_PORT:-<digits>}` in `bin/` or `<subdir>/bin/` scripts.
+/// - Django (`manage.py`) -> `PORT = 8000`.
+/// - Vite (`vite.config.*`) -> `VITE_PORT = 5173`.
+/// - Rails (`bin/rails`) or Node (`package.json`) -> `PORT = 3000`.
+///
+/// # Examples
+///
+/// ```
+/// use git_claw::workflow::init::scan_framework_ports;
+/// use tempfile::tempdir;
+/// use std::fs;
+///
+/// let dir = tempdir().unwrap();
+/// fs::create_dir_all(dir.path().join("backend/src")).unwrap();
+/// fs::write(dir.path().join("backend/src/manage.py"), "").unwrap();
+/// let ports = scan_framework_ports(dir.path());
+/// assert_eq!(ports.get("PORT"), Some(&8000));
+/// ```
+pub fn scan_framework_ports(root: &Path) -> BTreeMap<String, u16> {
+    let mut ports = BTreeMap::new();
+    scan_bin_script_ports(root, &mut ports);
+
+    #[derive(Default)]
+    struct Signals {
+        has_manage_py: bool,
+        has_vite_config: bool,
+        has_node_or_rails: bool,
+    }
+
+    fn visit(dir: &Path, depth: usize, signals: &mut Signals) {
+        if depth > 3 {
+            return;
+        }
+        let Ok(entries) = fs::read_dir(dir) else {
+            return;
+        };
+        let parent_is_bin = dir
+            .file_name()
+            .and_then(|n| n.to_str())
+            .map(|n| n == "bin")
+            .unwrap_or(false);
+
+        for entry in entries.flatten() {
+            let path = entry.path();
+            let file_name = entry.file_name();
+            let name_str = file_name.to_string_lossy();
+
+            if path.is_dir() {
+                if name_str.starts_with('.') || SKIP_SCAN_DIRS.contains(&name_str.as_ref()) {
+                    continue;
+                }
+                visit(&path, depth + 1, signals);
+            } else if path.is_file() {
+                if name_str == "manage.py" {
+                    signals.has_manage_py = true;
+                } else if name_str.starts_with("vite.config.") {
+                    signals.has_vite_config = true;
+                } else if name_str == "package.json" || (parent_is_bin && name_str == "rails") {
+                    signals.has_node_or_rails = true;
+                }
+            }
+        }
+    }
+
+    let mut signals = Signals::default();
+    visit(root, 0, &mut signals);
+
+    let has_django_or_app_port = |map: &BTreeMap<String, u16>| {
+        map.contains_key("PORT")
+            || map.contains_key("APP_PORT")
+            || map.contains_key("WEB_PORT")
+            || map.contains_key("DJANGO_PORT")
+    };
+
+    if signals.has_manage_py && !has_django_or_app_port(&ports) {
+        ports.insert("PORT".to_string(), 8000);
+    }
+
+    if signals.has_vite_config && !ports.contains_key("VITE_PORT") {
+        ports.insert("VITE_PORT".to_string(), 5173);
+    }
+
+    let has_generic_port = |map: &BTreeMap<String, u16>| {
+        map.contains_key("PORT") || map.contains_key("APP_PORT") || map.contains_key("WEB_PORT")
+    };
+
+    if signals.has_node_or_rails && !has_generic_port(&ports) {
+        ports.insert("PORT".to_string(), 3000);
+    }
+
+    ports
+}
+
+/// Scans repository root (and common monorepo subdirectories) for runtime environments
+/// (`pyenv`, `uv`, `venv`), version files, and cache directories to share.
+///
+/// Returns detected `EnvironmentConfig` and an optional cache directory path to share
+/// (e.g. `".venv"` or `"backend/.venv"`).
 ///
 /// # Examples
 ///
@@ -316,11 +500,50 @@ pub fn scan_environment(root: &Path) -> (EnvironmentConfig, Option<String>) {
         }
     }
 
-    let cache_dir = if root.join(".venv").is_dir() || root.join("uv.lock").is_file() {
+    let mut cache_dir = if root.join(".venv").is_dir() || root.join("uv.lock").is_file() {
         Some(".venv".to_string())
     } else {
         None
     };
+
+    for subdir in MONOREPO_ENV_DIRS {
+        let sub_path = root.join(subdir);
+        if !sub_path.is_dir() {
+            continue;
+        }
+
+        if env.r#type.is_none() {
+            let sub_py = sub_path.join(".python-version");
+            if sub_py.is_file() {
+                env.r#type = Some("pyenv".to_string());
+                if let Ok(content) = fs::read_to_string(&sub_py) {
+                    let trimmed = content.trim();
+                    if !trimmed.is_empty() {
+                        env.name = Some(trimmed.to_string());
+                    }
+                }
+            } else if sub_path.join("uv.lock").is_file() {
+                env.r#type = Some("uv".to_string());
+            } else if sub_path.join(".venv").is_dir() {
+                env.r#type = Some("venv".to_string());
+            }
+        }
+
+        for file in &standard_files {
+            if sub_path.join(file).is_file() {
+                let rel = format!("{}/{}", subdir, file);
+                if !env.copy_files.contains(&rel) {
+                    env.copy_files.push(rel);
+                }
+            }
+        }
+
+        if cache_dir.is_none()
+            && (sub_path.join(".venv").is_dir() || sub_path.join("uv.lock").is_file())
+        {
+            cache_dir = Some(format!("{}/.venv", subdir));
+        }
+    }
 
     (env, cache_dir)
 }
@@ -589,6 +812,19 @@ pub fn run_init_workflow_with_io<R: BufRead, W: Write>(
     } else {
         DockerConfig::default()
     };
+
+    // Merge framework default ports without overwriting any explicit .env or Compose ports
+    let framework_ports = scan_framework_ports(&root);
+    let has_primary_port = ports.contains_key("PORT")
+        || ports.contains_key("APP_PORT")
+        || ports.contains_key("WEB_PORT")
+        || ports.contains_key("DJANGO_PORT");
+    for (k, v) in framework_ports {
+        if k == "PORT" && has_primary_port {
+            continue;
+        }
+        ports.entry(k).or_insert(v);
+    }
 
     if !options.yes {
         write_init_preview(

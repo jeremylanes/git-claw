@@ -92,8 +92,16 @@ pub fn start_worktree_summary(
 
     let slot_id = allocate_lowest_slot(registry.occupied_ids());
 
+    // Fall back to framework port inference when .git-claw.toml declares no [ports]
+    let effective_base_ports = if config.ports.is_empty() {
+        crate::workflow::init::scan_framework_ports(&toplevel)
+    } else {
+        config.ports.clone()
+    };
+
     // Filter out ports associated with shared services so client connections to shared containers are never broken
-    let shiftable_ports = filter_shiftable_ports(&config.ports, &config.docker.shared_services);
+    let shiftable_ports =
+        filter_shiftable_ports(&effective_base_ports, &config.docker.shared_services);
     let effective_ports = calculate_effective_ports(&shiftable_ports, slot_id)?;
 
     // Create the Git worktree with the new branch

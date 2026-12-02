@@ -31,6 +31,27 @@ pub fn parse_env_file(path: &Path) -> BTreeMap<String, String> {
     map
 }
 
+/// Prepends `claw_pythonpath` to an optional existing `PYTHONPATH` value using the
+/// platform path separator (`:` on Unix, `;` on Windows).
+///
+/// # Examples
+///
+/// ```
+/// use git_claw::workflow::run::build_child_pythonpath;
+///
+/// assert_eq!(build_child_pythonpath("/shim", None), "/shim");
+/// assert_eq!(build_child_pythonpath("/shim", Some("")), "/shim");
+/// #[cfg(unix)]
+/// assert_eq!(build_child_pythonpath("/shim", Some("/a:/b")), "/shim:/a:/b");
+/// ```
+pub fn build_child_pythonpath(claw_pythonpath: &str, existing: Option<&str>) -> String {
+    let sep = if cfg!(windows) { ';' } else { ':' };
+    match existing {
+        Some(prev) if !prev.is_empty() => format!("{}{}{}", claw_pythonpath, sep, prev),
+        _ => claw_pythonpath.to_string(),
+    }
+}
+
 /// Executes a command in the worktree directory with .env.worktree injected.
 pub fn run_command(options: RunOptions) -> Result<i32, WorkflowError> {
     let toplevel = resolve_primary_repo_root(options.repo_root.as_deref())?;
@@ -96,8 +117,22 @@ pub fn run_command(options: RunOptions) -> Result<i32, WorkflowError> {
     cmd.args(&cmd_args[1..]);
     cmd.current_dir(&worktree_path);
 
+    let claw_pythonpath = env_vars
+        .get("CLAW_PYTHONPATH")
+        .filter(|v| !v.is_empty())
+        .cloned();
+    let existing_pythonpath = env_vars
+        .get("PYTHONPATH")
+        .cloned()
+        .or_else(|| std::env::var("PYTHONPATH").ok());
+
     for (k, v) in env_vars {
         cmd.env(k, v);
+    }
+
+    if let Some(shim_path) = claw_pythonpath {
+        let merged = build_child_pythonpath(&shim_path, existing_pythonpath.as_deref());
+        cmd.env("PYTHONPATH", merged);
     }
 
     let status = cmd.status().map_err(|e| {

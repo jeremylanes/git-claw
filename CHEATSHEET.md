@@ -53,7 +53,7 @@ Unlike traditional Git workflows that swap branches in-place inside one director
 
 ### Shell Integration (`shell-hook`)
 
-Enable auto-cd navigation (`--cd` on `start`, automatic return to `main` on `finish` and `spike drop`, plus `claw cd`):
+Enable auto-cd navigation (`--cd` on `start`, automatic return to `main` on `finish` and `spike drop`, plus `claw cd`) and automatic `.env.worktree` activation (exporting slot ports, `CLAW_DEFAULT_PORT`, and `CLAW_PYTHONPATH` on directory entry, and restoring on exit — including zero-config Django `runserver` port adaptation):
 
 | Shell | Setup Command |
 |---|---|
