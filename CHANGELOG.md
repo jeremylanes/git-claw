@@ -1,5 +1,11 @@
 # Changelog
 
+## [v0.7.0] - 2026-12-02
+
+### Features
+
+- **init,start**: infer framework default ports and monorepo environments
+
 ## [v0.6.0] - 2026-11-13
 
 ### Features
