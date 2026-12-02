@@ -169,8 +169,7 @@ fn test_init_workflow_scans_environment_pyenv_and_venv() {
     assert!(raw.contains("type = \"pyenv\""));
     assert!(raw.contains("name = \"tune\""));
     assert!(raw.contains("copy_files = [\".python-version\"]"));
-    assert!(raw.contains("[cache]"));
-    assert!(raw.contains("\".venv\""));
+    assert!(!raw.contains("\".venv\""));
 
     let config = Config::load_or_default(&config_path, "env-repo").expect("parse config");
     assert_eq!(config.environment.r#type.as_deref(), Some("pyenv"));
@@ -179,7 +178,10 @@ fn test_init_workflow_scans_environment_pyenv_and_venv() {
         .environment
         .copy_files
         .contains(&".python-version".to_string()));
-    assert!(config.cache.directories.contains(&".venv".to_string()));
+    assert!(
+        config.cache.directories.is_empty(),
+        "pyenv project must not add .venv to [cache] directories"
+    );
 }
 
 #[test]
@@ -199,7 +201,35 @@ fn test_init_workflow_scans_uv() {
     let config = Config::load_or_default(&config_path, "uv-repo").expect("parse config");
     assert_eq!(config.environment.r#type.as_deref(), Some("uv"));
     assert_eq!(config.environment.name, None);
-    assert!(config.cache.directories.contains(&".venv".to_string()));
+    assert!(
+        config.cache.directories.is_empty(),
+        "must not invent .venv cache entry when .venv directory does not exist"
+    );
+}
+
+#[test]
+fn test_init_pyenv_with_uv_lock_does_not_add_phantom_venv() {
+    let repo = setup_repo();
+    let repo_path = repo.path();
+
+    fs::create_dir_all(repo_path.join("backend")).expect("create backend dir");
+    fs::write(repo_path.join("backend/.python-version"), "de-tech\n").expect("write pyenv");
+    fs::write(repo_path.join("backend/uv.lock"), "# uv lockfile").expect("write uv.lock");
+
+    let result = run_init_workflow(InitOptions {
+        yes: true,
+        repo_root: Some(repo_path),
+    });
+    assert!(result.is_ok());
+
+    let config_path = repo_path.join(".git-claw.toml");
+    let config = Config::load_or_default(&config_path, "det-tech").expect("parse config");
+    assert_eq!(config.environment.r#type.as_deref(), Some("pyenv"));
+    assert_eq!(config.environment.name.as_deref(), Some("de-tech"));
+    assert!(
+        config.cache.directories.is_empty(),
+        "pyenv project without .venv must not declare backend/.venv cache"
+    );
 }
 
 #[test]
@@ -367,10 +397,10 @@ fn test_init_workflow_django_monorepo_detects_ports_and_pyenv() {
         .environment
         .copy_files
         .contains(&"backend/.python-version".to_string()));
-    assert!(config
-        .cache
-        .directories
-        .contains(&"backend/.venv".to_string()));
+    assert!(
+        config.cache.directories.is_empty(),
+        "pyenv monorepo must not add backend/.venv to [cache] directories"
+    );
 }
 
 #[test]

@@ -11,6 +11,8 @@ fn test_link_shared_cache_directories() {
     let primary_node_modules = repo_dir.path().join("node_modules");
     fs::create_dir_all(&primary_node_modules).expect("creates primary dir");
     fs::write(primary_node_modules.join("package.json"), "{}").expect("writes file");
+    let primary_target = repo_dir.path().join("target");
+    fs::create_dir_all(&primary_target).expect("creates primary target dir");
 
     let cache_config = CacheConfig {
         strategy: CacheStrategy::Shared,
@@ -29,6 +31,26 @@ fn test_link_shared_cache_directories() {
 
     let wt_target = worktree_dir.path().join("target");
     assert!(wt_target.is_symlink());
+}
+
+#[test]
+fn test_skip_missing_primary_cache_directory() {
+    let repo_dir = tempdir().expect("repo tempdir");
+    let worktree_dir = tempdir().expect("worktree tempdir");
+
+    let cache_config = CacheConfig {
+        strategy: CacheStrategy::Shared,
+        directories: vec!["backend/.venv".to_string()],
+    };
+
+    let linked =
+        link_shared_cache_directories(repo_dir.path(), worktree_dir.path(), &cache_config, false)
+            .expect("skips missing cache dir");
+
+    assert_eq!(linked, 0);
+    assert!(!repo_dir.path().join("backend/.venv").exists());
+    assert!(!worktree_dir.path().join("backend/.venv").exists());
+    assert!(!worktree_dir.path().join("backend/.venv").is_symlink());
 }
 
 #[test]

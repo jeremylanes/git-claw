@@ -33,3 +33,14 @@ covers = ["FR-8"]
 after = [2]
 hitl = false
 risk = "medium"
+
+[[entry]]
+id = 4
+type = "bug"
+title = "Prevent phantom .venv creation on pyenv projects or missing cache dirs"
+description = "Stop scan_environment from adding .venv to [cache] directories solely from uv.lock when no .venv exists on disk, and stop link_shared_cache_directories from creating nonexistent directories in the primary repository and symlinking them into worktrees."
+verify = "Tests verify pyenv + uv.lock without .venv emits empty cache directories and link_shared_cache_directories skips nonexistent primary directories without creating untracked symlinks."
+covers = ["FR-3", "FR-10"]
+after = [1]
+hitl = false
+risk = "low"

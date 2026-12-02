@@ -33,7 +33,7 @@ pub fn link_shared_cache_directories(
 
         let primary_dir = repo_root.join(dir_rel);
         if !primary_dir.exists() {
-            fs::create_dir_all(&primary_dir)?;
+            continue;
         }
 
         let worktree_target = worktree_path.join(dir_rel);

@@ -453,7 +453,7 @@ echo "IN_SLOT=$CLAW_SLOT_ID"
 echo "IN_PORT=$PORT"
 echo "IN_DEF=$CLAW_DEFAULT_PORT"
 echo "IN_PY=$PYTHONPATH"
-echo "IN_PATH_HAS_LITERAL=$(case "$PATH" in *'$PATH'*) echo YES ;; *) echo NO ;; esac)"
+case "$PATH" in *'$PATH'*) echo "IN_PATH_HAS_LITERAL=YES" ;; *) echo "IN_PATH_HAS_LITERAL=NO" ;; esac
 
 cd "{}"
 eval "$PROMPT_COMMAND"

@@ -500,7 +500,7 @@ pub fn scan_environment(root: &Path) -> (EnvironmentConfig, Option<String>) {
         }
     }
 
-    let mut cache_dir = if root.join(".venv").is_dir() || root.join("uv.lock").is_file() {
+    let mut cache_dir = if env.r#type.as_deref() != Some("pyenv") && root.join(".venv").is_dir() {
         Some(".venv".to_string())
     } else {
         None
@@ -539,7 +539,8 @@ pub fn scan_environment(root: &Path) -> (EnvironmentConfig, Option<String>) {
         }
 
         if cache_dir.is_none()
-            && (sub_path.join(".venv").is_dir() || sub_path.join("uv.lock").is_file())
+            && env.r#type.as_deref() != Some("pyenv")
+            && sub_path.join(".venv").is_dir()
         {
             cache_dir = Some(format!("{}/.venv", subdir));
         }
@@ -1028,7 +1029,7 @@ mod tests {
         assert_eq!(env.r#type.as_deref(), Some("pyenv"));
         assert_eq!(env.name.as_deref(), Some("tune"));
         assert!(env.copy_files.contains(&".python-version".to_string()));
-        assert_eq!(cache_dir.as_deref(), Some(".venv"));
+        assert_eq!(cache_dir, None);
     }
 
     #[test]
@@ -1039,7 +1040,11 @@ mod tests {
         let (env, cache_dir) = scan_environment(dir.path());
         assert_eq!(env.r#type.as_deref(), Some("uv"));
         assert_eq!(env.name, None);
-        assert_eq!(cache_dir.as_deref(), Some(".venv"));
+        assert_eq!(cache_dir, None);
+
+        fs::create_dir_all(dir.path().join(".venv")).unwrap();
+        let (_, cache_dir_with_venv) = scan_environment(dir.path());
+        assert_eq!(cache_dir_with_venv.as_deref(), Some(".venv"));
     }
 
     #[test]
