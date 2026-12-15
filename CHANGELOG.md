@@ -1,5 +1,11 @@
 # Changelog
 
+## [v0.8.1] - 2026-12-15
+
+### Other Changes
+
+- add CONTRIBUTING.md and streamline README.md
+
 ## [v0.8.0] - 2026-12-15
 
 ### Features
