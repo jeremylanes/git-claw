@@ -1,77 +1,58 @@
 # Contributing to git-claw
 
-Thank you for your interest in contributing to `git-claw`. This guide covers project architecture, coding standards, testing expectations, and the Pull Request workflow.
+Thank you for contributing to `git-claw`. This document covers repository architecture, development standards, local verification, and Pull Request guidelines.
 
 ---
 
-## Ways to Contribute
+## Reporting Bugs & Proposing Features
 
-- **Bug reports**: Open an issue with your OS, shell (`bash`/`zsh`/`fish`), `git-claw --version`, `.git-claw.toml` (with secrets redacted), and exact reproduction steps.
-- **Feature proposals**: Open an issue describing the workflow problem first so we can agree on CLI ergonomics before implementation.
-- **Pull Requests**: Bug fixes, framework/forge support, shell-hook improvements, tests, and documentation refinements.
+- **Bug reports**: Open an issue with your OS, shell (`bash`/`zsh`/`fish`), `git-claw --version`, relevant `.git-claw.toml` (secrets redacted), and minimal reproduction steps.
+- **Feature proposals**: Open an issue describing the problem and proposed CLI surface before writing code so we can align on ergonomics and scope.
 
 ---
 
 ## Prerequisites
 
-- **Rust** (stable toolchain with `rustfmt` and `clippy`)
-- **Git** (`2.20+` recommended for modern worktree support)
-- **Optional (for full test coverage)**:
-  - `python3` (runs live Python runtime shim tests)
-  - `bash` and `fish` (runs live shell-hook integration tests)
-  - `gh` or `glab` (for manual end-to-end PR/MR testing against GitHub or GitLab)
+- **Rust** stable toolchain (`rustfmt` and `clippy` included)
+- **Git** `2.20+`
+- **Optional (for full integration test coverage)**:
+  - `python3` (Python runtime shim tests)
+  - `bash` and `fish` (live shell-hook tests)
+  - `gh` or `glab` (manual end-to-end forge testing)
 
 ---
 
-## Architecture
-
-`git-claw` keeps a strict layered separation with minimal external dependencies:
+## Repository Layout
 
 ```text
 src/
   core/       Pure domain logic (config schema, slot allocation, port math, SemVer, Conventional Commits)
   infra/      OS and external CLI adapters (git, worktree, fd-lock, registry, docker, env files, hooks, pr, runtime shim)
-  workflow/   Atomic user-facing workflows (init, start, finish, publish, pr, list, run, nav, spike, tag, shell, completion)
-  cli/        Clap argument parsing and human / --json output formatting
-tests/        Isolated integration and end-to-end suites using temporary repositories
+  workflow/   End-to-end orchestration workflows
+  cli/        Clap argument definitions and human / --json presentation
+tests/        Isolated integration and end-to-end test suites using temporary repositories
 skills/       AI coding agent playbook (skills/git-claw/SKILL.md)
-docs/         Static HTML cheatsheet deployed to GitHub Pages
+docs/         Visual HTML cheatsheet deployed to GitHub Pages
 ```
 
-### Design Principles
+---
 
-- **Minimal dependencies**: Avoid adding new Cargo crates when stdlib or existing CLI tools (`git`, `gh`, `glab`) suffice cleanly.
-- **One clear way**: Keep CLI commands, flags, and config keys consistent and predictable; avoid redundant aliases or hidden magic.
-- **Explicit error handling**: Surface actionable errors instead of failing silently.
-- **Zero-touch target repos**: `git-claw` must adapt to projects without requiring invasive edits to the repositories it manages.
+## Engineering Standards
+
+- **Strict TDD**: Write a failing unit or integration test reproducing the bug or specifying the feature before implementing production code.
+- **Minimal dependencies**: Do not add new Cargo crates when the standard library or system CLIs (`git`, `gh`, `glab`) solve the problem cleanly.
+- **Zero-touch target repos**: `git-claw` must adapt to managed repositories without requiring modifications to user projects.
+- **Explicit error handling**: Return typed, actionable errors rather than failing silently.
+- **Public API documentation**: Document every new or modified public module, type, trait, and function with Rustdoc (`///`) and at least one runnable `/// # Examples` block. Set `long_about = None` on Clap `Parser`/`Subcommand` types carrying `# Examples` so `--help` never leaks doctests.
+- **Cross-platform shell portability**: Any Bash code in `src/workflow/shell.rs` or `tests/test_shell_hook.rs` must stay compatible with **macOS Bash 3.2** (avoid Bash 4+ syntax and `case` inside `$(...)`).
 - **No emojis**: Keep source code, comments, Rustdocs, and documentation emoji-free.
+- **Documentation parity**: Update `CHEATSHEET.md`, `docs/index.html`, and `skills/git-claw/SKILL.md` whenever CLI flags, config keys, or JSON schemas change.
 
 ---
 
-## Development Workflow
+## Local Verification
 
-1. **Create an isolated branch/worktree** (you can dogfood `git-claw` itself):
-   ```bash
-   git claw feature start my-change
-   # or: git claw bugfix start fix-edge-case
-   ```
-2. **Follow strict TDD**:
-   - Write a failing unit or integration test reproducing the bug or specifying the new behavior first.
-   - Run `cargo test` to observe the failure.
-   - Implement the minimal, cleanest code needed to make all tests pass.
-3. **Document public APIs**:
-   - Every new or modified public module, struct, enum, trait, or function must include Rustdoc (`///`) comments with at least one runnable `/// # Examples` block.
-   - If you add `# Examples` to a Clap `Parser`/`Subcommand` type, set `long_about = None` so `git-claw --help` does not leak Rust doctest code (enforced by `tests/test_cli.rs`).
-4. **Maintain cross-platform shell compatibility**:
-   - Any Bash code in `src/workflow/shell.rs` or `tests/test_shell_hook.rs` must stay compatible with **macOS Bash 3.2** (avoid Bash 4+ features and `case` inside `$(...)`).
-5. **Keep documentation in sync**:
-   - When adding or changing CLI flags, JSON schemas, or `.git-claw.toml` fields, update `README.md`, `CHEATSHEET.md`, `docs/index.html`, and `skills/git-claw/SKILL.md`.
-
----
-
-## Local Verification Checklist
-
-Run all three checks before opening a Pull Request (CI runs them on Linux and macOS):
+CI runs these checks on both Linux and macOS. Run all three locally before opening a Pull Request:
 
 ```bash
 cargo fmt -- --check
@@ -85,30 +66,12 @@ All unit tests, integration tests, and doc-tests must pass with zero warnings.
 
 ## Commits & Pull Requests
 
-`git-claw` uses **Conventional Commits** (`git claw tag` relies on commit prefixes to compute SemVer bumps and generate `CHANGELOG.md`):
-
-- `feat(scope): ...` — new user-facing capability (minor bump)
-- `fix(scope): ...` — bug fix (patch bump)
-- `docs: ...` — documentation only
-- `refactor(scope): ...` — internal restructuring without behavior change
-- `test(scope): ...` — test additions or fixes
-- `ci: ...` / `chore: ...` — CI, build, or maintenance tasks
-- Append `!` (e.g. `feat(cli)!: ...`) or a `BREAKING CHANGE:` footer for breaking changes (major bump)
-
-Open your PR cleanly once checks pass:
-
-```bash
-git claw pr create --title "feat(scope): short summary"
-```
-
-After merge:
-
-```bash
-git claw pr sync
-```
+1. Fork the repository and create a focused branch from `main`.
+2. Follow **Conventional Commits** (`feat:`, `fix:`, `docs:`, `refactor:`, `test:`, `ci:`, `chore:`; use `!` or `BREAKING CHANGE:` for breaking changes). Commit prefixes drive automated SemVer bumps and `CHANGELOG.md` generation.
+3. Keep Pull Requests small, focused on one concern, and linked to any related issue.
 
 ---
 
 ## License
 
-By contributing to `git-claw`, you agree that your contributions will be licensed under the **GPL-2.0-only** license. See [LICENSE](LICENSE) for full terms.
+By contributing to `git-claw`, you agree that your contributions are licensed under **GPL-2.0-only**. See [LICENSE](LICENSE) for full terms.
