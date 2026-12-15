@@ -1,5 +1,11 @@
 # Changelog
 
+## [v0.8.3] - 2026-12-15
+
+### Other Changes
+
+- add focused CONTRIBUTING.md and distill README.md into a concise overview
+
 ## [v0.8.2] - 2026-12-15
 
 ### Other Changes
