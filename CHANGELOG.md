@@ -1,5 +1,11 @@
 # Changelog
 
+## [v0.8.2] - 2026-12-15
+
+### Other Changes
+
+- surface visual cheatsheet in README and polish docs/index.html
+
 ## [v0.8.1] - 2026-12-15
 
 ### Other Changes
