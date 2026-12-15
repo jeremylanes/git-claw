@@ -1,5 +1,11 @@
 # Changelog
 
+## [v0.8.0] - 2026-12-15
+
+### Features
+
+- **pr**: add pull request lifecycle orchestration (create, status, sync, merge, open)
+
 ## [v0.7.1] - 2026-12-02
 
 ### Bug Fixes
