@@ -9,11 +9,13 @@
 [![Crates.io](https://img.shields.io/crates/v/git-claw?style=flat-square&color=orange)](https://crates.io/crates/git-claw)
 [![CI Status](https://img.shields.io/github/actions/workflow/status/jeremylanes/git-claw/ci.yml?branch=main&style=flat-square)](https://github.com/jeremylanes/git-claw/actions)
 [![License: GPL-2.0-only](https://img.shields.io/badge/License-GPL--2.0--only-blue?style=flat-square)](LICENSE)
-[![Cheatsheet](https://img.shields.io/badge/Docs-Cheatsheet-blueviolet?style=flat-square)](CHEATSHEET.md)
+[![Visual Cheatsheet](https://img.shields.io/badge/Docs-Visual_Cheatsheet-blueviolet?style=flat-square)](https://jeremylanes.github.io/git-claw/)
 
 Running multiple branches or AI coding agents side-by-side with raw `git worktree` breaks down fast: servers fight over the same ports, Docker Compose collides on `container_name`, parallel test runs clobber shared test databases, and untracked configs disappear.
 
 `git-claw` solves this with lock-protected sequential slots (`1, 2, 3...`), deterministic port offsets, Docker Compose overrides, per-slot test DB isolation, automatic shell environment loading, and built-in Pull Request orchestration.
+
+**Documentation:** [Interactive Visual Cheatsheet](https://jeremylanes.github.io/git-claw/) | [Markdown Cheatsheet](CHEATSHEET.md) | [AI Agent Skill](skills/git-claw/SKILL.md) | [Contributing](CONTRIBUTING.md)
 
 ---
 

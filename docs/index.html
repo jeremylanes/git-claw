@@ -330,7 +330,7 @@
       <div class="card">
         <div class="card-body">
           <div class="card-title">Initialize Repository (.git-claw.toml)</div>
-          <div class="card-desc">Scans <code>.env</code> files, Compose files, <code>.python-version</code>, <code>uv.lock</code>, <code>.venv</code>, and <code>.nvmrc</code>. Guards against overwriting existing config unless confirmed or <code>--yes</code> is passed.</div>
+          <div class="card-desc">Scans <code>.env</code> files, Compose files, framework default ports (Django <code>manage.py</code>, <code>bin/*</code>, Vite, Rails, Node), and monorepo environments (<code>.python-version</code>, <code>uv.lock</code>, existing <code>.venv</code>, <code>.nvmrc</code>). Guards against overwriting existing config unless confirmed or <code>--yes</code> is passed.</div>
         </div>
         <div class="card-command">
           <div class="cmd-box">
@@ -490,7 +490,7 @@
         <div class="card-body">
           <div class="card-title">Python, Node &amp; Herdr Integration</div>
           <div class="card-desc">
-            Propagates <code>.python-version</code> (<code>PYENV_VERSION</code>), symlinks <code>.venv</code> for <code>uv</code>/<code>venv</code> (<code>VIRTUAL_ENV</code> + <code>PATH</code>), copies <code>.nvmrc</code>/<code>.node-version</code>/<code>.envrc</code>, and auto-opens branches in Herdr when <code>HERDR_ENV=1</code>.
+            Propagates <code>.python-version</code> (<code>PYENV_VERSION</code>, without adding phantom <code>.venv</code> caches), symlinks existing <code>.venv</code> directories for <code>uv</code>/<code>venv</code> (<code>VIRTUAL_ENV</code> + <code>PATH</code>), copies <code>.nvmrc</code>/<code>.node-version</code>/<code>.envrc</code>, adapts Django <code>manage.py runserver</code> default ports via <code>~/.git-claw/runtime/python/sitecustomize.py</code>, and auto-opens branches in Herdr when <code>HERDR_ENV=1</code>.
           </div>
         </div>
         <div class="card-command">
@@ -666,7 +666,7 @@
               </tr>
               <tr style="border-bottom: 1px solid var(--card-border);">
                 <td style="padding: 8px 0; font-family: var(--font-mono); color: var(--accent);">git claw shell-hook [bash|zsh|fish]</td>
-                <td>Emit shell auto-cd wrapper script</td>
+                <td>Emit shell auto-cd and automatic .env.worktree activation hook</td>
               </tr>
               <tr>
                 <td style="padding: 8px 0; font-family: var(--font-mono); color: var(--accent);">git claw completion &lt;shell&gt;</td>
@@ -679,7 +679,7 @@
     </section>
 
     <footer>
-      <p>git-claw is released under the <a href="https://github.com/jeremylanes/git-claw/blob/main/LICENSE">GPL-2.0-only License</a>. View on <a href="https://github.com/jeremylanes/git-claw">GitHub</a>.</p>
+      <p>git-claw is released under the <a href="https://github.com/jeremylanes/git-claw/blob/main/LICENSE">GPL-2.0-only License</a>. View on <a href="https://github.com/jeremylanes/git-claw">GitHub</a> &middot; <a href="https://github.com/jeremylanes/git-claw/blob/main/CONTRIBUTING.md">Contributing Guide</a>.</p>
     </footer>
 
   </div>
