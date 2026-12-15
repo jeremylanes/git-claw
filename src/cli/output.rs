@@ -186,6 +186,187 @@ pub struct InitSummary {
     pub compose_file: Option<String>,
 }
 
+/// Structured output emitted by `git-claw pr create --json`.
+///
+/// # Examples
+///
+/// ```
+/// use git_claw::cli::output::PrCreateSummary;
+///
+/// let summary = PrCreateSummary {
+///     number: 42,
+///     url: "https://github.com/acme/repo/pull/42".to_string(),
+///     branch: "feature/auth".to_string(),
+///     base: "main".to_string(),
+///     state: "OPEN".to_string(),
+///     draft: false,
+///     already_existed: false,
+/// };
+/// assert_eq!(summary.number, 42);
+/// ```
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct PrCreateSummary {
+    pub number: u64,
+    pub url: String,
+    pub branch: String,
+    pub base: String,
+    pub state: String,
+    pub draft: bool,
+    pub already_existed: bool,
+}
+
+/// Structured PR status row emitted inside `git-claw pr status --json`.
+///
+/// # Examples
+///
+/// ```
+/// use git_claw::cli::output::PrStatusItem;
+///
+/// let item = PrStatusItem {
+///     name: "auth".to_string(),
+///     branch: "feature/auth".to_string(),
+///     number: Some(42),
+///     url: Some("https://github.com/acme/repo/pull/42".to_string()),
+///     state: "OPEN".to_string(),
+///     review_decision: "APPROVED".to_string(),
+///     checks_state: "PASSING".to_string(),
+///     mergeable: "MERGEABLE".to_string(),
+/// };
+/// assert_eq!(item.state, "OPEN");
+/// ```
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct PrStatusItem {
+    pub name: String,
+    pub branch: String,
+    pub number: Option<u64>,
+    pub url: Option<String>,
+    pub state: String,
+    pub review_decision: String,
+    pub checks_state: String,
+    pub mergeable: String,
+}
+
+/// Structured output emitted by `git-claw pr status --json`.
+///
+/// # Examples
+///
+/// ```
+/// use git_claw::cli::output::PrStatusListSummary;
+///
+/// let summary = PrStatusListSummary { pull_requests: vec![] };
+/// assert!(summary.pull_requests.is_empty());
+/// ```
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct PrStatusListSummary {
+    pub pull_requests: Vec<PrStatusItem>,
+}
+
+/// Structured synced worktree record emitted inside `git-claw pr sync --json`.
+///
+/// # Examples
+///
+/// ```
+/// use git_claw::cli::output::PrSyncedItem;
+///
+/// let item = PrSyncedItem {
+///     name: "auth".to_string(),
+///     branch: "feature/auth".to_string(),
+///     number: 42,
+///     url: "https://github.com/acme/repo/pull/42".to_string(),
+///     slot_id: 1,
+///     remote_deleted: true,
+/// };
+/// assert_eq!(item.slot_id, 1);
+/// ```
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct PrSyncedItem {
+    pub name: String,
+    pub branch: String,
+    pub number: u64,
+    pub url: String,
+    pub slot_id: u32,
+    pub remote_deleted: bool,
+}
+
+/// Structured skipped worktree record emitted inside `git-claw pr sync --json`.
+///
+/// # Examples
+///
+/// ```
+/// use git_claw::cli::output::PrSkippedItem;
+///
+/// let item = PrSkippedItem {
+///     name: "wip".to_string(),
+///     branch: "feature/wip".to_string(),
+///     state: "OPEN".to_string(),
+///     reason: "Pull request is still open".to_string(),
+/// };
+/// assert_eq!(item.state, "OPEN");
+/// ```
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct PrSkippedItem {
+    pub name: String,
+    pub branch: String,
+    pub state: String,
+    pub reason: String,
+}
+
+/// Structured output emitted by `git-claw pr sync --json`.
+///
+/// # Examples
+///
+/// ```
+/// use git_claw::cli::output::PrSyncSummary;
+///
+/// let summary = PrSyncSummary {
+///     synced: vec![],
+///     skipped: vec![],
+///     main_pulled: false,
+///     primary_root: "/tmp/repo".to_string(),
+/// };
+/// assert!(!summary.main_pulled);
+/// ```
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct PrSyncSummary {
+    pub synced: Vec<PrSyncedItem>,
+    pub skipped: Vec<PrSkippedItem>,
+    pub main_pulled: bool,
+    pub primary_root: String,
+}
+
+/// Structured output emitted by `git-claw pr merge --json`.
+///
+/// # Examples
+///
+/// ```
+/// use git_claw::cli::output::PrMergeSummary;
+///
+/// let summary = PrMergeSummary {
+///     number: 42,
+///     url: "https://github.com/acme/repo/pull/42".to_string(),
+///     name: "auth".to_string(),
+///     branch: "feature/auth".to_string(),
+///     target_branch: "main".to_string(),
+///     slot_id: 1,
+///     primary_root: "/tmp/repo".to_string(),
+///     remote_deleted: true,
+///     main_pulled: true,
+/// };
+/// assert_eq!(summary.number, 42);
+/// ```
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct PrMergeSummary {
+    pub number: u64,
+    pub url: String,
+    pub name: String,
+    pub branch: String,
+    pub target_branch: String,
+    pub slot_id: u32,
+    pub primary_root: String,
+    pub remote_deleted: bool,
+    pub main_pulled: bool,
+}
+
 /// Serializes `value` as pretty-printed JSON and writes a single JSON document to stdout.
 ///
 /// # Examples
@@ -284,6 +465,137 @@ pub fn print_worktree_table(rows: &[WorktreeRow]) {
             r.path,
             r.ports.yellow(),
             r.commit.bright_black(),
+        );
+    }
+}
+
+/// Prints Pull Request / Merge Request statuses in an aligned ASCII table.
+///
+/// # Examples
+///
+/// ```
+/// use git_claw::cli::output::{print_pr_status_table, PrStatusItem};
+///
+/// print_pr_status_table(&[PrStatusItem {
+///     name: "auth".to_string(),
+///     branch: "feature/auth".to_string(),
+///     number: Some(12),
+///     url: Some("https://github.com/acme/repo/pull/12".to_string()),
+///     state: "OPEN".to_string(),
+///     review_decision: "APPROVED".to_string(),
+///     checks_state: "PASSING".to_string(),
+///     mergeable: "MERGEABLE".to_string(),
+/// }]);
+/// ```
+pub fn print_pr_status_table(items: &[PrStatusItem]) {
+    if items.is_empty() {
+        println!("No active non-spike worktrees found.");
+        return;
+    }
+
+    let name_header = "WORKTREE";
+    let branch_header = "BRANCH";
+    let pr_header = "PR";
+    let state_header = "STATE";
+    let review_header = "REVIEW";
+    let checks_header = "CHECKS";
+    let mergeable_header = "MERGEABLE";
+    let url_header = "URL";
+
+    let pr_labels: Vec<String> = items
+        .iter()
+        .map(|i| {
+            i.number
+                .map(|n| format!("#{}", n))
+                .unwrap_or_else(|| "-".to_string())
+        })
+        .collect();
+
+    let url_labels: Vec<&str> = items
+        .iter()
+        .map(|i| i.url.as_deref().unwrap_or("-"))
+        .collect();
+
+    let name_w = items
+        .iter()
+        .map(|i| i.name.len())
+        .max()
+        .unwrap_or(0)
+        .max(name_header.len());
+    let branch_w = items
+        .iter()
+        .map(|i| i.branch.len())
+        .max()
+        .unwrap_or(0)
+        .max(branch_header.len());
+    let pr_w = pr_labels
+        .iter()
+        .map(|s| s.len())
+        .max()
+        .unwrap_or(0)
+        .max(pr_header.len());
+    let state_w = items
+        .iter()
+        .map(|i| i.state.len())
+        .max()
+        .unwrap_or(0)
+        .max(state_header.len());
+    let review_w = items
+        .iter()
+        .map(|i| i.review_decision.len())
+        .max()
+        .unwrap_or(0)
+        .max(review_header.len());
+    let checks_w = items
+        .iter()
+        .map(|i| i.checks_state.len())
+        .max()
+        .unwrap_or(0)
+        .max(checks_header.len());
+    let mergeable_w = items
+        .iter()
+        .map(|i| i.mergeable.len())
+        .max()
+        .unwrap_or(0)
+        .max(mergeable_header.len());
+
+    println!(
+        "{:<name_w$}  {:<branch_w$}  {:<pr_w$}  {:<state_w$}  {:<review_w$}  {:<checks_w$}  {:<mergeable_w$}  {}",
+        name_header.bold(),
+        branch_header.bold(),
+        pr_header.bold(),
+        state_header.bold(),
+        review_header.bold(),
+        checks_header.bold(),
+        mergeable_header.bold(),
+        url_header.bold(),
+    );
+
+    for ((item, pr_str), url_str) in items.iter().zip(pr_labels.iter()).zip(url_labels.iter()) {
+        let styled_state = match item.state.as_str() {
+            "OPEN" => item.state.green(),
+            "DRAFT" => item.state.yellow(),
+            "MERGED" => item.state.magenta(),
+            "CLOSED" => item.state.red(),
+            _ => item.state.bright_black(),
+        };
+        let styled_checks = match item.checks_state.as_str() {
+            "PASSING" => item.checks_state.green(),
+            "PENDING" => item.checks_state.yellow(),
+            "FAILING" => item.checks_state.red(),
+            _ => item.checks_state.bright_black(),
+        };
+
+        println!(
+            "{:<name_w$}  {:<branch_w$}  {:<pr_w$}  {:<state_w$}  {:<review_w$}  {:<checks_w$}  {:<mergeable_w$}  {}",
+            item.name.cyan(),
+            item.branch,
+            pr_str,
+            styled_state,
+            item.review_decision,
+            styled_checks,
+            item.mergeable,
+            url_str.bright_black(),
         );
     }
 }

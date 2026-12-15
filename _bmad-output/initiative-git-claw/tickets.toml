@@ -41,3 +41,10 @@ slug = "epic-universal-runtime-port-isolation"
 title = "Universal Framework Port Isolation, Auto-Env Shell Activation & Python Runtime Shim"
 covers = ["FR-2", "FR-3", "FR-8", "FR-10"]
 after = [{ epic = 5, needs = "Interactive init, JSON output, and clean CLI baseline" }]
+
+[[epic]]
+id = 7
+slug = "epic-pr-workflow"
+title = "Pull Request Lifecycle Orchestration (create, status, sync, merge, open)"
+covers = ["FR-4", "FR-8", "FR-13", "FR-15"]
+after = [{ epic = 6, needs = "Worktree lifecycle, shell-hook auto-cd, and structured JSON output" }]

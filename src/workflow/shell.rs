@@ -68,7 +68,7 @@ claw() {
                 cd "$dest" || return $?
             fi
         fi
-    elif [ "$1" = "finish" ] || [ "$2" = "finish" ] || { [ "$1" = "spike" ] && [ "$2" = "drop" ]; }; then
+    elif [ "$1" = "finish" ] || [ "$2" = "finish" ] || { [ "$1" = "spike" ] && [ "$2" = "drop" ]; } || { { [ "$1" = "pr" ] || [ "$1" = "pull-request" ] || [ "$1" = "mr" ]; } && { [ "$2" = "sync" ] || [ "$2" = "merge" ]; }; }; then
         local main_dest
         main_dest="$(command git-claw cd main 2>/dev/null || command git-claw cd 2>/dev/null)"
         command git-claw "$@"
@@ -294,7 +294,7 @@ function claw
             end
         end
         return $ret
-    else if test "$argv[1]" = "finish"; or begin test (count $argv) -ge 2; and test "$argv[2]" = "finish"; end; or begin test (count $argv) -ge 2; and test "$argv[1]" = "spike"; and test "$argv[2]" = "drop"; end
+    else if test "$argv[1]" = "finish"; or begin test (count $argv) -ge 2; and test "$argv[2]" = "finish"; end; or begin test (count $argv) -ge 2; and test "$argv[1]" = "spike"; and test "$argv[2]" = "drop"; end; or begin test (count $argv) -ge 2; and contains -- "$argv[1]" pr pull-request mr; and contains -- "$argv[2]" sync merge; end
         set -l main_dest (command git-claw cd main 2>/dev/null; or command git-claw cd 2>/dev/null)
         command git-claw $argv
         set -l ret $status

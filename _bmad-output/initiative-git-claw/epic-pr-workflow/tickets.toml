@@ -1,0 +1,46 @@
+# tickets.toml — epic-pr-workflow child stories
+# Managed by BMad Method. Order below is build order.
+
+[[entry]]
+id = 1
+type = "story"
+title = "Config, Git helpers, and Forge PrProvider abstraction (GitHub gh & GitLab glab)"
+description = "Extend Config with [project].pr_provider and [hooks].pre_pr, add git helpers (remote URL, dirty check, HEAD OID, pull --ff-only, force branch delete), and implement infra/pr.rs with ForgeKind detection, PrProvider trait, GhProvider, and GlabProvider."
+verify = "Unit tests verify config parsing/merging, forge detection from SSH/HTTPS GitHub/GitLab URLs, gh/glab JSON parsing, and git helper primitives."
+covers = ["FR-13"]
+after = []
+hitl = false
+risk = "low"
+
+[[entry]]
+id = 2
+type = "story"
+title = "PR create, status, and open workflows with --json support"
+description = "Implement workflow/pr.rs create, status (single worktree and --all), and open operations with spike guard, pre_pr hook, auto-push, idempotent PR creation, human table/summary output, and --json payloads."
+verify = "Unit and integration tests with mock PrProvider verify create idempotency, draft/title/body/base flags, spike rejection, pre_pr hook blocking, status single/--all, and --json output."
+covers = ["FR-13", "FR-15"]
+after = [1]
+hitl = false
+risk = "medium"
+
+[[entry]]
+id = 3
+type = "story"
+title = "PR sync and merge workflows with safety guards, teardown, and main pull"
+description = "Implement workflow/pr.rs sync (single and --all) and merge (--squash/--rebase/--merge) with dirty worktree and post-merge commit guards, squash-safe branch deletion, remote cleanup, slot release, post_finish hook, and main pull --ff-only."
+verify = "Integration tests with mock PrProvider and real bare remote verify merged PR cleanup, squash-merge branch deletion, dirty/post-merge guards, --force override, unmerged/closed skip, --all batch sync, pr merge, and main fast-forward pull."
+covers = ["FR-4", "FR-13"]
+after = [2]
+hitl = false
+risk = "medium"
+
+[[entry]]
+id = 4
+type = "story"
+title = "CLI wiring, shell-hook auto-cd integration, and documentation sync"
+description = "Wire Commands::Pr (aliases pull-request, mr) into src/cli/args.rs and src/main.rs, update shell-hook (bash/zsh/fish) to auto-cd back to main on pr sync/merge, and sync README.md, CHEATSHEET.md, docs/index.html, and skills/git-claw/SKILL.md."
+verify = "CLI parsing tests, live bash/fish shell-hook tests, cargo fmt/clippy/test, and doc/emoji audit all pass."
+covers = ["FR-8", "FR-15"]
+after = [3]
+hitl = false
+risk = "low"

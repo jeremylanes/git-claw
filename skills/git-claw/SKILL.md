@@ -1,6 +1,6 @@
 ---
 name: git-claw
-description: Orchestrate isolated Git worktrees, deterministic slots and ports, Docker Compose overrides, and per-slot test databases with git-claw in --json mode. Use whenever developing features, bugfixes, hotfixes, or spikes in a repository managed by git-claw or running parallel agent tasks.
+description: Orchestrate isolated Git worktrees, deterministic slots and ports, Docker Compose overrides, per-slot test databases, and Pull Request / Merge Request lifecycles with git-claw in --json mode. Use whenever developing features, bugfixes, hotfixes, spikes, or PR workflows in a repository managed by git-claw.
 ---
 
 # git-claw Agent Playbook
@@ -10,9 +10,9 @@ Use `git-claw` to isolate every branch in its own physical worktree directory wi
 ## Core Rules
 
 1. **Never use `git checkout` or `git switch`** in the primary repository for feature, bugfix, hotfix, or spike work.
-2. **Always pass `--json`** on lifecycle and inspection commands (`list`, `start`, `publish`, `finish`, `spike drop`, `init --yes`) so stdout is machine-parseable.
+2. **Always pass `--json`** on lifecycle and inspection commands (`list`, `start`, `publish`, `pr create`, `pr status`, `pr sync`, `pr merge`, `finish`, `spike drop`, `init --yes`) so stdout is machine-parseable.
 3. **Never edit the primary repository `.env`** or manually assign ports; read the worktree's generated `.env.worktree` and JSON output.
-4. **Always clean up** completed work with `git claw finish <name> --json` or discard throwaway spikes with `git claw spike drop <name> --json`.
+4. **Always clean up** completed work with `git claw finish <name> --json` (local merge), `git claw pr sync [<name>|--all] --json` / `git claw pr merge <name> --json` (PR workflow), or discard throwaway spikes with `git claw spike drop <name> --json`.
 
 ## Standard Workflow
 
@@ -78,13 +78,106 @@ git claw run <kebab-case-name> <command...>
 
 Automatically changes into the worktree directory and loads `.env.worktree` variables (`CLAW_SLOT_ID`, `CLAW_WORKTREE_NAME`, `CLAW_WORKTREE_PATH`, `COMPOSE_PROJECT_NAME`, `TEST_DATABASE_NAME`, `CLAW_TEST_DB`, effective ports, `PYENV_VERSION`, `VIRTUAL_ENV`).
 
-### 5. Publish (Optional)
+### 5. Publish or Open a Pull Request / Merge Request
 
+Push only:
 ```bash
 git claw feature publish <kebab-case-name> --json
 ```
 
-### 6. Merge and Clean Up
+Or use the integrated PR workflow (`git claw pr`, aliases `pull-request` and `mr`; auto-detects GitHub `gh` or GitLab `glab`, or honors `[project].pr_provider`):
+
+```bash
+# Run [hooks].pre_pr, push branch, and idempotently create (or reuse) a PR
+git claw pr create <kebab-case-name> --title "Add feature" --body "Details" --json
+```
+
+Returns:
+```json
+{
+  "number": 42,
+  "url": "https://github.com/acme/repo/pull/42",
+  "branch": "feature/<kebab-case-name>",
+  "base": "main",
+  "state": "OPEN",
+  "draft": false,
+  "already_existed": false
+}
+```
+
+Inspect PR status (read-only; single worktree or `--all`):
+```bash
+git claw pr status --all --json
+```
+
+Returns:
+```json
+{
+  "pull_requests": [
+    {
+      "name": "<kebab-case-name>",
+      "branch": "feature/<kebab-case-name>",
+      "number": 42,
+      "url": "https://github.com/acme/repo/pull/42",
+      "state": "OPEN",
+      "review_decision": "APPROVED",
+      "checks_state": "PASSING",
+      "mergeable": "MERGEABLE"
+    }
+  ]
+}
+```
+
+Sync merged PRs (removes worktree & squash/rebase-merged branch, releases slot, runs `post_finish`, pulls `main --ff-only`; enforces clean tree and post-merge HEAD SHA guards unless `--force`):
+```bash
+git claw pr sync --all --json
+```
+
+Returns:
+```json
+{
+  "synced": [
+    {
+      "name": "<kebab-case-name>",
+      "branch": "feature/<kebab-case-name>",
+      "number": 42,
+      "url": "https://github.com/acme/repo/pull/42",
+      "slot_id": 1,
+      "remote_deleted": true
+    }
+  ],
+  "skipped": [],
+  "main_pulled": true,
+  "primary_root": "/path/to/repo"
+}
+```
+
+Or merge on the forge and tear down atomically:
+```bash
+git claw pr merge <kebab-case-name> --squash --json
+```
+
+Returns:
+```json
+{
+  "number": 42,
+  "url": "https://github.com/acme/repo/pull/42",
+  "name": "<kebab-case-name>",
+  "branch": "feature/<kebab-case-name>",
+  "target_branch": "main",
+  "slot_id": 1,
+  "primary_root": "/path/to/repo",
+  "remote_deleted": true,
+  "main_pulled": true
+}
+```
+
+Open in browser:
+```bash
+git claw pr open <kebab-case-name>
+```
+
+### 6. Local Merge and Clean Up (Without PR)
 
 For `feature`, `bugfix`, or `hotfix` (runs `pre_finish` hooks before merging into `main_branch`):
 

@@ -7,6 +7,7 @@ pub mod finish;
 pub mod init;
 pub mod list;
 pub mod nav;
+pub mod pr;
 pub mod publish;
 pub mod run;
 pub mod shell;
@@ -24,6 +25,11 @@ pub use init::{
 };
 pub use list::{list_worktrees, list_worktrees_summary, list_worktrees_with_output};
 pub use nav::{cd_worktree, open_worktree, CdOptions, OpenOptions};
+pub use pr::{
+    pr_create, pr_create_with_provider, pr_merge, pr_merge_with_provider, pr_open,
+    pr_open_with_provider, pr_status, pr_status_with_provider, pr_sync, pr_sync_with_provider,
+    PrCreateOptions, PrMergeOptions, PrOpenOptions, PrStatusOptions, PrSyncOptions,
+};
 pub use publish::{
     publish_worktree, publish_worktree_summary, resolve_active_worktree_slot, PublishOptions,
 };

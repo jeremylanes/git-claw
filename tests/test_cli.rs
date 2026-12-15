@@ -114,3 +114,61 @@ fn test_help_does_not_leak_doctests() {
         .stdout(predicate::str::contains("try_parse_from_args").not())
         .stdout(predicate::str::contains("```").not());
 }
+
+#[test]
+fn test_pr_help_and_aliases() {
+    for sub in ["pr", "pull-request", "mr"] {
+        let mut cmd = Command::cargo_bin("git-claw").expect("binary exists");
+        cmd.args([sub, "--help"]);
+        cmd.assert()
+            .success()
+            .stdout(predicate::str::contains("create"))
+            .stdout(predicate::str::contains("status"))
+            .stdout(predicate::str::contains("sync"))
+            .stdout(predicate::str::contains("merge"))
+            .stdout(predicate::str::contains("open"));
+    }
+
+    let mut create_cmd = Command::cargo_bin("git-claw").expect("binary exists");
+    create_cmd.args(["pr", "create", "--help"]);
+    create_cmd
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("--draft"))
+        .stdout(predicate::str::contains("--title"))
+        .stdout(predicate::str::contains("--json"));
+
+    let mut merge_cmd = Command::cargo_bin("git-claw").expect("binary exists");
+    merge_cmd.args(["pr", "merge", "--help"]);
+    merge_cmd
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("--squash"))
+        .stdout(predicate::str::contains("--rebase"))
+        .stdout(predicate::str::contains("--merge"))
+        .stdout(predicate::str::contains("--keep-remote"));
+}
+
+#[test]
+fn test_pr_cli_arg_parsing_and_merge_strategy_conflicts() {
+    use git_claw::cli::{Cli, Commands, PrAction};
+
+    let parsed = Cli::try_parse_from_args([
+        "git-claw", "claw", "mr", "create", "auth", "--title", "Add auth", "--draft", "--json",
+    ])
+    .expect("parses mr create");
+    assert!(matches!(
+        parsed.command,
+        Some(Commands::Pr {
+            action: PrAction::Create {
+                name: Some(_),
+                draft: true,
+                json: true,
+                ..
+            }
+        })
+    ));
+
+    let conflict = Cli::try_parse_from_args(["git-claw", "pr", "merge", "--squash", "--rebase"]);
+    assert!(conflict.is_err());
+}

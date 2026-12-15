@@ -240,6 +240,7 @@
       <a href="#setup">Setup</a>
       <a href="#getting-started">Getting Started</a>
       <a href="#features">Features</a>
+      <a href="#pull-requests">Pull Requests</a>
       <a href="#isolation">Docker &amp; Environments</a>
       <a href="#agents">AI Agents (--json)</a>
       <a href="#spikes">Spikes</a>
@@ -306,7 +307,7 @@
       <div class="card">
         <div class="card-body">
           <div class="card-title">Shell Hook &amp; Auto-Completion</div>
-          <div class="card-desc">Enable <code>shell-hook</code> for opt-in <code>--cd</code> on start, automatic return to <code>main</code> on finish/drop, and automatic <code>.env.worktree</code> activation (exporting slot ports, <code>CLAW_DEFAULT_PORT</code>, and <code>CLAW_PYTHONPATH</code> for zero-config Django/Python port adaptation). Also generate completions for Fish, Bash, or Zsh.</div>
+          <div class="card-desc">Enable <code>shell-hook</code> for opt-in <code>--cd</code> on start, automatic return to <code>main</code> on finish, spike drop, <code>pr sync</code>, and <code>pr merge</code> (including aliases <code>pull-request</code> / <code>mr</code>), and automatic <code>.env.worktree</code> activation (exporting slot ports, <code>CLAW_DEFAULT_PORT</code>, and <code>CLAW_PYTHONPATH</code> for zero-config Django/Python port adaptation). Also generate completions for Fish, Bash, or Zsh.</div>
         </div>
         <div class="card-command">
           <div class="cmd-box">
@@ -402,6 +403,63 @@
       </div>
     </section>
 
+    <!-- Pull Requests -->
+    <section id="pull-requests">
+      <div class="section-header">
+        <h2>Pull Requests &amp; Merge Requests (<code>git claw pr</code>)</h2>
+        <p>Orchestrate GitHub (<code>gh</code>) and GitLab (<code>glab</code>) PR lifecycles with safety guards and atomic cleanup. Aliases: <code>pull-request</code>, <code>mr</code>.</p>
+      </div>
+
+      <div class="card">
+        <div class="card-body">
+          <div class="card-title">Create, Inspect &amp; Open PRs</div>
+          <div class="card-desc">
+            <code>pr create</code> blocks <code>spike/</code> branches, runs <code>[hooks].pre_pr</code> (override with <code>--force</code>), pushes with upstream tracking, and creates or reuses an open PR idempotently. <code>pr status</code> is strictly read-only across one or all active non-spike worktrees.
+          </div>
+        </div>
+        <div class="card-command">
+          <div class="cmd-box">
+            <span class="prompt">$</span>git claw pr create <span class="arg">--draft -t "Add OAuth"</span><br />
+            <span class="prompt">$</span>git claw pr status <span class="arg">--all</span><br />
+            <span class="prompt">$</span>git claw pr open <span class="arg">auth-flow</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-body">
+          <div class="card-title">Sync Merged PRs &amp; Atomic Merge</div>
+          <div class="card-desc">
+            <code>pr sync</code> verifies clean working tree and merged HEAD SHA (unless <code>--force</code>), removes worktree and local branch (squash/rebase-safe), deletes remote branch unless <code>--keep-remote</code>, frees the slot, runs <code>post_finish</code>, pulls <code>main --ff-only</code>, and triggers shell auto-cd. <code>pr merge</code> merges on the forge and runs the same teardown atomically.
+          </div>
+        </div>
+        <div class="card-command">
+          <div class="cmd-box">
+            <span class="prompt">$</span>git claw pr sync <span class="arg">--all</span><br />
+            <span class="prompt">$</span>git claw pr merge <span class="arg">--squash</span><br />
+            <span class="prompt">$</span>git claw mr merge <span class="arg">--rebase --keep-remote</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-body">
+          <div class="card-title">Forge Provider &amp; Pre-PR Hook Configuration</div>
+          <div class="card-desc">
+            GitHub and GitLab are auto-detected from the Git remote URL. Override explicitly with <code>[project].pr_provider</code> for self-hosted Git instances, and gate PR creation with <code>[hooks].pre_pr</code>.
+          </div>
+        </div>
+        <div class="card-command">
+          <div class="cmd-box">
+            <span class="arg">[project]</span><br />
+            pr_provider = "github"<br /><br />
+            <span class="arg">[hooks]</span><br />
+            pre_pr = "cargo clippy -- -D warnings"
+          </div>
+        </div>
+      </div>
+    </section>
+
     <!-- Docker, Test DB & Environments -->
     <section id="isolation">
       <div class="section-header">
@@ -459,16 +517,17 @@
         <div class="card-body">
           <div class="card-title">Machine-Readable JSON Output</div>
           <div class="card-desc">
-            Pass <code>--json</code> to <code>list</code>, <code>start</code>, <code>publish</code>, <code>finish</code>, <code>spike drop</code>, or <code>init --yes</code>. Hook and diagnostic output stays off stdout so callers can parse stdout cleanly.
+            Pass <code>--json</code> to <code>list</code>, <code>start</code>, <code>publish</code>, <code>pr create|status|sync|merge</code>, <code>finish</code>, <code>spike drop</code>, or <code>init --yes</code>. Hook and diagnostic output stays off stdout so callers can parse stdout cleanly.
           </div>
         </div>
         <div class="card-command">
           <div class="cmd-box">
             <span class="prompt">$</span>git claw list <span class="arg">--json</span><br />
             <span class="prompt">$</span>git claw feature start auth <span class="arg">--json</span><br />
-            <span class="prompt">$</span>git claw feature publish auth <span class="arg">--json</span><br />
-            <span class="prompt">$</span>git claw finish auth <span class="arg">--json</span><br />
-            <span class="prompt">$</span>git claw spike drop poc <span class="arg">--json</span>
+            <span class="prompt">$</span>git claw pr create auth <span class="arg">--json</span><br />
+            <span class="prompt">$</span>git claw pr status <span class="arg">--all --json</span><br />
+            <span class="prompt">$</span>git claw pr sync <span class="arg">--all --json</span><br />
+            <span class="prompt">$</span>git claw finish auth <span class="arg">--json</span>
           </div>
         </div>
       </div>
@@ -560,6 +619,26 @@
               <tr style="border-bottom: 1px solid var(--card-border);">
                 <td style="padding: 8px 0; font-family: var(--font-mono); color: var(--accent);">git claw publish [&lt;name&gt;] [--remote &lt;r&gt;] [--json]</td>
                 <td>Push worktree branch to remote with upstream tracking</td>
+              </tr>
+              <tr style="border-bottom: 1px solid var(--card-border);">
+                <td style="padding: 8px 0; font-family: var(--font-mono); color: var(--accent);">git claw pr create [&lt;name&gt;] [-t &lt;t&gt;] [-b &lt;b&gt;] [--draft] [--base &lt;br&gt;] [--web] [--force] [--json]</td>
+                <td>Run pre_pr hook, push branch, and create/reuse PR or MR (aliases: pull-request, mr)</td>
+              </tr>
+              <tr style="border-bottom: 1px solid var(--card-border);">
+                <td style="padding: 8px 0; font-family: var(--font-mono); color: var(--accent);">git claw pr status [&lt;name&gt;] [-a|--all] [--remote &lt;r&gt;] [--json]</td>
+                <td>Inspect PR state, review decision, CI checks, mergeability, and URL</td>
+              </tr>
+              <tr style="border-bottom: 1px solid var(--card-border);">
+                <td style="padding: 8px 0; font-family: var(--font-mono); color: var(--accent);">git claw pr sync [&lt;name&gt;] [-a|--all] [-k|--keep-remote] [--force] [--json]</td>
+                <td>Clean up merged PR worktrees, release slots, run post_finish, and pull main</td>
+              </tr>
+              <tr style="border-bottom: 1px solid var(--card-border);">
+                <td style="padding: 8px 0; font-family: var(--font-mono); color: var(--accent);">git claw pr merge [&lt;name&gt;] [--squash|--rebase|--merge] [-k|--keep-remote] [--force] [--json]</td>
+                <td>Merge PR on forge and clean up worktree atomically</td>
+              </tr>
+              <tr style="border-bottom: 1px solid var(--card-border);">
+                <td style="padding: 8px 0; font-family: var(--font-mono); color: var(--accent);">git claw pr open [&lt;name&gt;] [--remote &lt;r&gt;]</td>
+                <td>Open worktree PR/MR in web browser</td>
               </tr>
               <tr style="border-bottom: 1px solid var(--card-border);">
                 <td style="padding: 8px 0; font-family: var(--font-mono); color: var(--accent);">git claw finish [&lt;name&gt;] [--force] [-k|--keep-remote] [--json]</td>

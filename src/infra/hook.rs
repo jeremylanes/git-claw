@@ -203,3 +203,64 @@ pub fn run_post_finish_hook(
 ) -> Result<bool, HookError> {
     run_post_finish_hook_with_output(hook, repo_root, env_vars, false)
 }
+
+/// Runs `pre_pr` hook with configurable stdout suppression.
+///
+/// Aborts with [`HookError::PrePrBlocked`] on non-zero exit unless `force` is `true`.
+///
+/// # Examples
+///
+/// ```
+/// use git_claw::infra::hook::run_pre_pr_hook_with_output;
+/// use std::collections::BTreeMap;
+/// use tempfile::tempdir;
+///
+/// let dir = tempdir().unwrap();
+/// run_pre_pr_hook_with_output(None, dir.path(), &BTreeMap::new(), false, true).unwrap();
+/// ```
+pub fn run_pre_pr_hook_with_output(
+    command: Option<&str>,
+    worktree_path: &Path,
+    env_vars: &BTreeMap<String, String>,
+    force: bool,
+    quiet_stdout: bool,
+) -> Result<(), HookError> {
+    if let Some(cmd) = command {
+        let success = execute_hook_command_with_output(cmd, worktree_path, env_vars, quiet_stdout)?;
+        if !success {
+            if force {
+                print_warning(format!(
+                    "pre_pr hook '{}' failed, but continuing due to --force",
+                    cmd
+                ));
+                return Ok(());
+            }
+            return Err(HookError::PrePrBlocked {
+                hook: cmd.to_string(),
+                code: 1,
+            });
+        }
+    }
+    Ok(())
+}
+
+/// Runs `pre_pr` hook: fatal gatekeeper aborting PR creation unless `force` is `true`.
+///
+/// # Examples
+///
+/// ```
+/// use git_claw::infra::hook::run_pre_pr_hook;
+/// use std::collections::BTreeMap;
+/// use tempfile::tempdir;
+///
+/// let dir = tempdir().unwrap();
+/// run_pre_pr_hook(None, dir.path(), &BTreeMap::new(), false).unwrap();
+/// ```
+pub fn run_pre_pr_hook(
+    command: Option<&str>,
+    worktree_path: &Path,
+    env_vars: &BTreeMap<String, String>,
+    force: bool,
+) -> Result<(), HookError> {
+    run_pre_pr_hook_with_output(command, worktree_path, env_vars, force, false)
+}

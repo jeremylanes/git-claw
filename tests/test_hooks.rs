@@ -1,6 +1,7 @@
 use git_claw::infra::error::HookError;
 use git_claw::infra::hook::{
     execute_hook_command, run_post_finish_hook, run_post_start_hook, run_pre_finish_hook,
+    run_pre_pr_hook_with_output,
 };
 use std::collections::BTreeMap;
 use std::fs;
@@ -55,4 +56,31 @@ fn test_post_finish_failure_is_non_fatal() {
 
     let res = run_post_finish_hook(Some("exit 1"), dir.path(), &env);
     assert!(!res.unwrap());
+}
+
+#[test]
+fn test_pre_pr_failure_aborts_without_force() {
+    let dir = tempdir().expect("tempdir");
+    let env = BTreeMap::new();
+
+    let res = run_pre_pr_hook_with_output(Some("exit 1"), dir.path(), &env, false, true);
+    assert!(matches!(res, Err(HookError::PrePrBlocked { .. })));
+}
+
+#[test]
+fn test_pre_pr_failure_proceeds_with_force() {
+    let dir = tempdir().expect("tempdir");
+    let env = BTreeMap::new();
+
+    let res = run_pre_pr_hook_with_output(Some("exit 1"), dir.path(), &env, true, true);
+    assert!(res.is_ok());
+}
+
+#[test]
+fn test_pre_pr_none_and_success() {
+    let dir = tempdir().expect("tempdir");
+    let env = BTreeMap::new();
+
+    assert!(run_pre_pr_hook_with_output(None, dir.path(), &env, false, true).is_ok());
+    assert!(run_pre_pr_hook_with_output(Some("true"), dir.path(), &env, false, true).is_ok());
 }

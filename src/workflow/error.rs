@@ -1,7 +1,7 @@
 //! Workflow error types.
 
 use crate::core::error::{BranchError, ConfigError, PortError};
-use crate::infra::error::{GitError, HookError, LockError, RegistryError, WorktreeError};
+use crate::infra::error::{GitError, HookError, LockError, PrError, RegistryError, WorktreeError};
 use thiserror::Error;
 
 #[derive(Error, Debug)]
@@ -59,6 +59,9 @@ pub enum WorkflowError {
 
     #[error(transparent)]
     Hook(#[from] HookError),
+
+    #[error(transparent)]
+    Pr(#[from] PrError),
 
     #[error("I/O error: {0}")]
     Io(#[from] std::io::Error),

@@ -1,8 +1,9 @@
 //! git-claw CLI entrypoint.
 
 use clap::CommandFactory;
-use git_claw::cli::{self, Cli, Commands, SpikeAction, WorktreeAction};
+use git_claw::cli::{self, Cli, Commands, PrAction, SpikeAction, WorktreeAction};
 use git_claw::core::branch::BranchType;
+use git_claw::infra::pr::MergeStrategy;
 use git_claw::workflow::{self, StartOptions, WorkflowError};
 use serde::Serialize;
 use std::process;
@@ -71,6 +72,115 @@ fn handle_worktree_action(branch_type: BranchType, action: WorktreeAction) {
     }
 }
 
+fn handle_pr_action(action: PrAction) {
+    match action {
+        PrAction::Create {
+            name,
+            title,
+            body,
+            draft,
+            base,
+            remote,
+            web,
+            force,
+            json,
+        } => {
+            let result = workflow::pr_create(
+                workflow::PrCreateOptions {
+                    name: name.as_deref(),
+                    title: title.as_deref(),
+                    body: body.as_deref(),
+                    draft,
+                    base: base.as_deref(),
+                    remote: remote.as_deref(),
+                    web,
+                    force,
+                    repo_root: None,
+                },
+                json,
+            );
+            emit_summary(result, json);
+        }
+        PrAction::Status {
+            name,
+            all,
+            remote,
+            json,
+        } => {
+            let result = workflow::pr_status(
+                workflow::PrStatusOptions {
+                    name: name.as_deref(),
+                    all,
+                    remote: remote.as_deref(),
+                    repo_root: None,
+                },
+                json,
+            );
+            emit_summary(result, json);
+        }
+        PrAction::Sync {
+            name,
+            all,
+            remote,
+            keep_remote,
+            force,
+            json,
+        } => {
+            let result = workflow::pr_sync(
+                workflow::PrSyncOptions {
+                    name: name.as_deref(),
+                    all,
+                    remote: remote.as_deref(),
+                    keep_remote,
+                    force,
+                    repo_root: None,
+                },
+                json,
+            );
+            emit_summary(result, json);
+        }
+        PrAction::Merge {
+            name,
+            squash,
+            rebase,
+            merge: _,
+            remote,
+            keep_remote,
+            force,
+            json,
+        } => {
+            let strategy = if squash {
+                MergeStrategy::Squash
+            } else if rebase {
+                MergeStrategy::Rebase
+            } else {
+                MergeStrategy::Merge
+            };
+            let result = workflow::pr_merge(
+                workflow::PrMergeOptions {
+                    name: name.as_deref(),
+                    strategy,
+                    remote: remote.as_deref(),
+                    keep_remote,
+                    force,
+                    repo_root: None,
+                },
+                json,
+            );
+            emit_summary(result, json);
+        }
+        PrAction::Open { name, remote } => {
+            if let Err(err) = workflow::pr_open(workflow::PrOpenOptions {
+                name: name.as_deref(),
+                remote: remote.as_deref(),
+                repo_root: None,
+            }) {
+                exit_on_error(err);
+            }
+        }
+    }
+}
+
 fn main() {
     let cli = Cli::parse_from_env();
 
@@ -100,6 +210,7 @@ fn main() {
             emit_summary(result, json);
         }
         Some(Commands::Publish { name, remote, json }) => handle_publish(None, name, remote, json),
+        Some(Commands::Pr { action }) => handle_pr_action(action),
         Some(Commands::Finish {
             name,
             force,

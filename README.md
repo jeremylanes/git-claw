@@ -26,7 +26,8 @@ When developers or autonomous AI coding agents work on multiple Git branches con
 - **Docker Compose Interoperability**: Generates `docker-compose.override.yml` automatically, resetting fixed container names (`container_name: !reset`), attaching shared networks, and disabling shared services with `scale: 0`.
 - **Environment Auto-Propagation**: Detects and propagates `pyenv` (`.python-version` + `PYENV_VERSION`), `uv`/`venv` (`.venv` symlink + `VIRTUAL_ENV`/`PATH`), `.node-version`, `.nvmrc`, and `.envrc`.
 - **Shared Build Caches**: Symlinks heavy dependency directories (`node_modules`, `target`, `.venv`) unless `--isolated` is passed.
-- **Machine-Readable `--json` Output**: Emits structured JSON payloads across lifecycle and inspection commands for AI agents and scripts.
+- **Machine-Readable `--json` Output**: Emits structured JSON payloads across lifecycle, PR, and inspection commands for AI agents and scripts.
+- **Pull Request / Merge Request Orchestration**: Creates, inspects, syncs, merges, and opens PRs/MRs via authenticated `gh` (GitHub) or `glab` (GitLab) CLIs with squash-safe cleanup, safety guards, and `main` fast-forward pulls.
 - **Auto-Healing Garbage Collection**: Detects manually deleted worktree directories and reclaims stale slots automatically.
 - **Release Automation**: Infers SemVer bumps and updates `CHANGELOG.md` and project manifests from Conventional Commits.
 
@@ -124,6 +125,11 @@ git claw finish auth-flow
 | `git claw spike drop <name> [--json]` | Delete a spike worktree and branch without merging |
 | `git claw feature\|bugfix\|hotfix publish [<name>] [--remote <r>] [--json]` | Push typed worktree branch with upstream tracking (inferred from cwd if omitted) |
 | `git claw publish [<name>] [--remote <r>] [--json]` | Shorthand to push any active worktree branch to remote |
+| `git claw pr create [<name>] [-t\|--title <t>] [-b\|--body <b>] [--draft] [--base <br>] [--remote <r>] [--web] [--force] [--json]` | Run `pre_pr` hook, auto-push branch, and idempotently create/reuse PR or MR (aliases: `pull-request`, `mr`) |
+| `git claw pr status [<name>] [-a\|--all] [--remote <r>] [--json]` | Read-only table or JSON of PR state, review decision, CI checks, mergeability, and URL |
+| `git claw pr sync [<name>] [-a\|--all] [--remote <r>] [-k\|--keep-remote] [--force] [--json]` | Clean up merged PR worktrees (squash/rebase-safe), release slots, run `post_finish`, and `git pull --ff-only` on `main` |
+| `git claw pr merge [<name>] [--squash\|--rebase\|--merge] [--remote <r>] [-k\|--keep-remote] [--force] [--json]` | Merge PR on the forge and atomically tear down worktree, release slot, and pull `main` |
+| `git claw pr open [<name>] [--remote <r>]` | Open the active or named worktree PR/MR in the browser |
 | `git claw finish [<name>] [--force] [-k\|--keep-remote] [--json]` | Run `pre_finish` hook, merge into `main_branch`, remove worktree/branch, and reclaim slot |
 | `git claw open [<name>]` | Open worktree directory in `$EDITOR`, `$VISUAL`, or `code` |
 | `git claw run [<name>] <command...>` | Execute a command inside the worktree with `.env.worktree` loaded |
@@ -150,7 +156,8 @@ Full `.git-claw.toml` schema (all keys match `src/core/config.rs`):
 [project]
 main_branch = "main"                               # Default: "main"
 worktree_root = "~/.git-claw/worktrees/my-service" # Default: "~/.git-claw/worktrees/<repo_name>"
-remote = "origin"                                  # Optional default remote for publish/finish
+remote = "origin"                                  # Optional default remote for publish/finish/pr
+pr_provider = "github"                             # Optional forge override: "github" or "gitlab" (auto-detected from remote URL if omitted)
 
 [ports]
 # Shifted deterministically: Effective Port = Base Port + Slot ID
@@ -179,9 +186,37 @@ directories = [".venv", "node_modules", "target"]
 
 [hooks]
 post_start = "bin/up"              # Receives CLAW_SLOT_ID, CLAW_WORKTREE_NAME, CLAW_WORKTREE_PATH, and ports
+pre_pr = "cargo clippy"            # Blocks `pr create` if exit code != 0 (override with --force)
 pre_finish = "cargo test"          # Blocks merge if exit code != 0 (override with --force)
-post_finish = "bin/down"           # Runs in primary repository root after cleanup
+post_finish = "bin/down"           # Runs in primary repository root after cleanup (finish, pr sync, pr merge)
 ```
+
+---
+
+## Pull Request Lifecycle (`git claw pr`)
+
+`git-claw` integrates with your existing authenticated GitHub (`gh`) or GitLab (`glab`) CLI (auto-detected from the remote URL, or overridden via `[project].pr_provider`). Aliases `git claw pull-request` and `git claw mr` are supported everywhere:
+
+```bash
+# 1. Run pre_pr hook, push branch, and create (or reuse) a PR
+git claw pr create --draft --title "Add OAuth login"
+
+# 2. Check review decision, CI checks, and mergeability (single worktree or --all)
+git claw pr status --all
+
+# 3. After merging on GitHub/GitLab (including squash or rebase merges), clean up and fast-forward main
+git claw pr sync
+git claw pr sync --all
+
+# Or merge directly from the CLI and run the full atomic teardown + main pull
+git claw pr merge --squash
+```
+
+Safety guarantees:
+- **Spike protection**: `spike/` worktrees are blocked from `pr create` and `pr merge` and skipped by `pr status --all` and `pr sync --all`.
+- **Clean tree & post-merge commit guards**: `pr sync` refuses to remove a merged worktree if it has uncommitted changes or local commits created after the merged PR HEAD (override with `--force`).
+- **Closed (unmerged) PR preservation**: `pr sync` never deletes a worktree whose PR was closed without merging.
+- **Squash/rebase-safe teardown**: removes worktree, force-deletes local branch, removes remote branch if still present (unless `--keep-remote`), releases the slot, runs `post_finish`, and runs `git pull --ff-only` on `main_branch`.
 
 ---
 
@@ -228,7 +263,7 @@ git claw shell-hook fish | source
 
 With the hook active:
 - `git claw feature start my-feat --cd` creates the worktree and changes into it.
-- `git claw finish` or `git claw spike drop` automatically returns your shell to the primary repository root if your current directory was removed.
+- `git claw finish`, `git claw spike drop`, `git claw pr sync`, and `git claw pr merge` (including aliases `pull-request` and `mr`) automatically return your shell to the primary repository root if your current directory was removed.
 - `git claw cd <name>` or `claw cd <name>` jumps directly to a worktree or `main`/`master`/`root`.
 
 ### Auto-Completion
@@ -262,6 +297,10 @@ When running inside [Herdr](https://github.com/jeremylanes/herdr) (`HERDR_ENV=1`
 - `git claw list --json` -> `{ "worktrees": [{ "slot_id", "name", "branch", "path", "ports", "status" }] }`
 - `git claw feature start <name> --json` -> `{ "slot_id", "name", "branch", "path", "ports", "test_database" }`
 - `git claw feature publish <name> --json` / `git claw publish <name> --json` -> `{ "name", "branch", "remote" }`
+- `git claw pr create [<name>] --json` -> `{ "number", "url", "branch", "base", "state", "draft", "already_existed" }`
+- `git claw pr status [<name>] [--all] --json` -> `{ "pull_requests": [{ "name", "branch", "number", "url", "state", "review_decision", "checks_state", "mergeable" }] }`
+- `git claw pr sync [<name>] [--all] --json` -> `{ "synced": [{ "name", "branch", "number", "url", "slot_id", "remote_deleted" }], "skipped": [{ "name", "branch", "state", "reason" }], "main_pulled", "primary_root" }`
+- `git claw pr merge [<name>] [--squash|--rebase|--merge] --json` -> `{ "number", "url", "name", "branch", "target_branch", "slot_id", "primary_root", "remote_deleted", "main_pulled" }`
 - `git claw finish <name> --json` -> `{ "name", "branch", "target_branch", "slot_id", "primary_root", "remote_deleted" }`
 - `git claw spike drop <name> --json` -> `{ "name", "branch", "slot_id", "primary_root" }`
 - `git claw init --yes --json` -> `{ "config_path", "main_branch", "ports", "copy_files", "environment_type", "compose_file" }`

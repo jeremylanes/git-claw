@@ -67,4 +67,45 @@ pub enum HookError {
         "Pre-finish hook '{hook}' failed with exit code {code}; aborting (use --force to override)"
     )]
     PreFinishFailed { hook: String, code: i32 },
+
+    #[error(
+        "Pre-PR hook '{hook}' failed with exit code {code}; aborting (use --force to override)"
+    )]
+    PrePrBlocked { hook: String, code: i32 },
+}
+
+/// Errors produced by forge pull request / merge request provider integrations.
+///
+/// # Examples
+///
+/// ```
+/// use git_claw::infra::error::PrError;
+///
+/// let err = PrError::UnsupportedProvider("bitbucket".to_string());
+/// assert!(err.to_string().contains("bitbucket"));
+/// ```
+#[derive(Error, Debug)]
+pub enum PrError {
+    #[error("Forge CLI '{cli}' not found in PATH. {install_hint}")]
+    CliNotFound { cli: String, install_hint: String },
+
+    #[error("Forge CLI '{cli}' is not authenticated: {message}")]
+    AuthRequired { cli: String, message: String },
+
+    #[error("Unsupported PR provider '{0}': expected 'github' or 'gitlab'")]
+    UnsupportedProvider(String),
+
+    #[error(
+        "Could not detect PR provider from remote URL '{0}'. Set `[project] pr_provider = \"github\"` or `\"gitlab\"` in `.git-claw.toml`"
+    )]
+    ForgeDetectionFailed(String),
+
+    #[error("Forge CLI command failed ({command}): {message}")]
+    CommandFailed { command: String, message: String },
+
+    #[error("Failed to parse forge CLI JSON response: {message}")]
+    ParseError { message: String },
+
+    #[error("Failed to execute forge CLI process: {0}")]
+    ProcessFailed(#[from] std::io::Error),
 }

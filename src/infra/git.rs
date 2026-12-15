@@ -603,6 +603,189 @@ pub fn git_detect_default_branch(repo_root: &Path) -> String {
     head_branch.unwrap_or_else(|| "main".to_string())
 }
 
+/// Returns the configured URL of `remote` (`git remote get-url <remote>`).
+///
+/// # Examples
+///
+/// ```no_run
+/// use std::path::Path;
+/// use git_claw::infra::git::git_remote_url;
+///
+/// # fn run() -> Result<(), git_claw::infra::error::GitError> {
+/// let url = git_remote_url(Path::new("."), "origin")?;
+/// assert!(!url.is_empty());
+/// # Ok(())
+/// # }
+/// ```
+pub fn git_remote_url(repo_root: &Path, remote: &str) -> Result<String, GitError> {
+    let output = Command::new("git")
+        .current_dir(repo_root)
+        .args(["remote", "get-url", remote])
+        .output()
+        .map_err(GitError::ProcessFailed)?;
+
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        return Err(GitError::CommandFailed {
+            command: format!("git remote get-url {}", remote),
+            message: stderr.trim().to_string(),
+        });
+    }
+
+    Ok(String::from_utf8_lossy(&output.stdout).trim().to_string())
+}
+
+/// Returns `true` if `worktree_path` has staged, unstaged, or untracked modifications.
+///
+/// Executes `git status --porcelain`.
+///
+/// # Examples
+///
+/// ```no_run
+/// use std::path::Path;
+/// use git_claw::infra::git::git_is_worktree_dirty;
+///
+/// # fn run() -> Result<(), git_claw::infra::error::GitError> {
+/// let dirty = git_is_worktree_dirty(Path::new("."))?;
+/// println!("Dirty: {}", dirty);
+/// # Ok(())
+/// # }
+/// ```
+pub fn git_is_worktree_dirty(worktree_path: &Path) -> Result<bool, GitError> {
+    Ok(!git_is_clean(worktree_path)?)
+}
+
+/// Returns the full 40-character SHA-1 commit hash of `HEAD` in `dir` (`git rev-parse HEAD`).
+///
+/// # Examples
+///
+/// ```no_run
+/// use std::path::Path;
+/// use git_claw::infra::git::git_head_oid;
+///
+/// # fn run() -> Result<(), git_claw::infra::error::GitError> {
+/// let oid = git_head_oid(Path::new("."))?;
+/// assert_eq!(oid.len(), 40);
+/// # Ok(())
+/// # }
+/// ```
+pub fn git_head_oid(dir: &Path) -> Result<String, GitError> {
+    let output = Command::new("git")
+        .current_dir(dir)
+        .args(["rev-parse", "HEAD"])
+        .output()
+        .map_err(GitError::ProcessFailed)?;
+
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        return Err(GitError::CommandFailed {
+            command: "git rev-parse HEAD".to_string(),
+            message: stderr.trim().to_string(),
+        });
+    }
+
+    Ok(String::from_utf8_lossy(&output.stdout).trim().to_string())
+}
+
+/// Force-deletes a local branch (`git branch -D <branch>`), safe for squash/rebase-merged PRs.
+///
+/// # Examples
+///
+/// ```no_run
+/// use std::path::Path;
+/// use git_claw::infra::git::git_delete_branch_force;
+///
+/// # fn run() -> Result<(), git_claw::infra::error::GitError> {
+/// git_delete_branch_force(Path::new("."), "feature/auth")?;
+/// # Ok(())
+/// # }
+/// ```
+pub fn git_delete_branch_force(repo_root: &Path, branch: &str) -> Result<(), GitError> {
+    let output = Command::new("git")
+        .current_dir(repo_root)
+        .args(["branch", "-D", branch])
+        .output()
+        .map_err(GitError::ProcessFailed)?;
+
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        return Err(GitError::CommandFailed {
+            command: format!("git branch -D {}", branch),
+            message: stderr.trim().to_string(),
+        });
+    }
+
+    Ok(())
+}
+
+/// Pulls `branch` from `remote` using fast-forward only (`git pull --ff-only <remote> <branch>`).
+///
+/// # Examples
+///
+/// ```no_run
+/// use std::path::Path;
+/// use git_claw::infra::git::git_pull_ff_only;
+///
+/// # fn run() -> Result<(), git_claw::infra::error::GitError> {
+/// git_pull_ff_only(Path::new("."), "origin", "main")?;
+/// # Ok(())
+/// # }
+/// ```
+pub fn git_pull_ff_only(repo_root: &Path, remote: &str, branch: &str) -> Result<(), GitError> {
+    let output = Command::new("git")
+        .current_dir(repo_root)
+        .args(["pull", "--ff-only", remote, branch])
+        .output()
+        .map_err(GitError::ProcessFailed)?;
+
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        return Err(GitError::CommandFailed {
+            command: format!("git pull --ff-only {} {}", remote, branch),
+            message: stderr.trim().to_string(),
+        });
+    }
+
+    Ok(())
+}
+
+/// Returns the currently checked-out branch name in `repo_root`, or `None` if `HEAD` is detached.
+///
+/// # Examples
+///
+/// ```no_run
+/// use std::path::Path;
+/// use git_claw::infra::git::git_current_branch;
+///
+/// # fn run() -> Result<(), git_claw::infra::error::GitError> {
+/// let branch = git_current_branch(Path::new("."))?;
+/// println!("Current branch: {:?}", branch);
+/// # Ok(())
+/// # }
+/// ```
+pub fn git_current_branch(repo_root: &Path) -> Result<Option<String>, GitError> {
+    let output = Command::new("git")
+        .current_dir(repo_root)
+        .args(["symbolic-ref", "--short", "HEAD"])
+        .output()
+        .map_err(GitError::ProcessFailed)?;
+
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        if stderr.contains("not a git repository") {
+            return Err(GitError::NotAGitRepository);
+        }
+        return Ok(None);
+    }
+
+    let name = String::from_utf8_lossy(&output.stdout).trim().to_string();
+    if name.is_empty() {
+        Ok(None)
+    } else {
+        Ok(Some(name))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -627,5 +810,160 @@ mod tests {
             .expect("git init trunk");
         assert!(init_trunk.status.success());
         assert_eq!(git_detect_default_branch(dir_trunk.path()), "trunk");
+    }
+
+    fn init_test_repo() -> tempfile::TempDir {
+        let dir = tempdir().expect("tempdir");
+        let init = Command::new("git")
+            .args(["init", "-b", "main"])
+            .current_dir(dir.path())
+            .output()
+            .expect("git init");
+        assert!(init.status.success());
+        let _ = Command::new("git")
+            .args(["config", "user.name", "Tester"])
+            .current_dir(dir.path())
+            .output();
+        let _ = Command::new("git")
+            .args(["config", "user.email", "tester@test.local"])
+            .current_dir(dir.path())
+            .output();
+        std::fs::write(dir.path().join("README.md"), "hello\n").expect("write readme");
+        let add = Command::new("git")
+            .args(["add", "."])
+            .current_dir(dir.path())
+            .output()
+            .expect("git add");
+        assert!(add.status.success());
+        let commit = Command::new("git")
+            .args(["commit", "-m", "initial"])
+            .current_dir(dir.path())
+            .output()
+            .expect("git commit");
+        assert!(commit.status.success());
+        dir
+    }
+
+    #[test]
+    fn test_git_remote_url_and_missing_remote() {
+        let dir = init_test_repo();
+        let add = Command::new("git")
+            .args(["remote", "add", "origin", "git@github.com:acme/demo.git"])
+            .current_dir(dir.path())
+            .output()
+            .expect("add remote");
+        assert!(add.status.success());
+
+        let url = git_remote_url(dir.path(), "origin").expect("remote url");
+        assert_eq!(url, "git@github.com:acme/demo.git");
+        assert!(git_remote_url(dir.path(), "nonexistent").is_err());
+    }
+
+    #[test]
+    fn test_git_is_worktree_dirty_and_head_oid() {
+        let dir = init_test_repo();
+        assert!(!git_is_worktree_dirty(dir.path()).expect("clean check"));
+
+        let oid = git_head_oid(dir.path()).expect("head oid");
+        assert_eq!(oid.len(), 40);
+        assert!(oid.chars().all(|c| c.is_ascii_hexdigit()));
+
+        std::fs::write(dir.path().join("untracked.txt"), "dirty\n").expect("write dirty");
+        assert!(git_is_worktree_dirty(dir.path()).expect("dirty check"));
+    }
+
+    #[test]
+    fn test_git_delete_branch_force_unmerged() {
+        let dir = init_test_repo();
+        let checkout = Command::new("git")
+            .args(["checkout", "-b", "feature/unmerged"])
+            .current_dir(dir.path())
+            .output()
+            .expect("checkout");
+        assert!(checkout.status.success());
+        std::fs::write(dir.path().join("extra.txt"), "work\n").expect("write");
+        let _ = Command::new("git")
+            .args(["add", "."])
+            .current_dir(dir.path())
+            .output();
+        let _ = Command::new("git")
+            .args(["commit", "-m", "unmerged work"])
+            .current_dir(dir.path())
+            .output();
+        let back = Command::new("git")
+            .args(["checkout", "main"])
+            .current_dir(dir.path())
+            .output()
+            .expect("back to main");
+        assert!(back.status.success());
+
+        assert!(git_branch_exists(dir.path(), "feature/unmerged").unwrap());
+        git_delete_branch_force(dir.path(), "feature/unmerged").expect("force delete");
+        assert!(!git_branch_exists(dir.path(), "feature/unmerged").unwrap());
+    }
+
+    #[test]
+    fn test_git_pull_ff_only_fast_forwards_main() {
+        let bare = tempdir().expect("bare");
+        let init_bare = Command::new("git")
+            .args(["init", "--bare", "-b", "main"])
+            .current_dir(bare.path())
+            .output()
+            .expect("init bare");
+        assert!(init_bare.status.success());
+
+        let repo_a = init_test_repo();
+        let _ = Command::new("git")
+            .args(["remote", "add", "origin", &bare.path().to_string_lossy()])
+            .current_dir(repo_a.path())
+            .output();
+        let push_a = Command::new("git")
+            .args(["push", "-u", "origin", "main"])
+            .current_dir(repo_a.path())
+            .output()
+            .expect("push a");
+        assert!(push_a.status.success());
+
+        let repo_b = tempdir().expect("repo b");
+        let clone = Command::new("git")
+            .args([
+                "clone",
+                &bare.path().to_string_lossy(),
+                &repo_b.path().to_string_lossy(),
+            ])
+            .output()
+            .expect("clone");
+        assert!(clone.status.success());
+        let _ = Command::new("git")
+            .args(["config", "user.name", "Tester"])
+            .current_dir(repo_b.path())
+            .output();
+        let _ = Command::new("git")
+            .args(["config", "user.email", "tester@test.local"])
+            .current_dir(repo_b.path())
+            .output();
+        std::fs::write(repo_b.path().join("remote.txt"), "from remote\n").expect("write");
+        let _ = Command::new("git")
+            .args(["add", "."])
+            .current_dir(repo_b.path())
+            .output();
+        let _ = Command::new("git")
+            .args(["commit", "-m", "remote merge"])
+            .current_dir(repo_b.path())
+            .output();
+        let push_b = Command::new("git")
+            .args(["push", "origin", "main"])
+            .current_dir(repo_b.path())
+            .output()
+            .expect("push b");
+        assert!(push_b.status.success());
+
+        let before = git_head_oid(repo_a.path()).expect("before oid");
+        let expected = git_head_oid(repo_b.path()).expect("expected oid");
+        assert_ne!(before, expected);
+
+        git_pull_ff_only(repo_a.path(), "origin", "main").expect("pull ff-only");
+        let after = git_head_oid(repo_a.path()).expect("after oid");
+        assert_eq!(after, expected);
     }
 }

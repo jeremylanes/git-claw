@@ -59,6 +59,8 @@ pub struct ProjectConfig {
     pub worktree_root: String,
     #[serde(default)]
     pub remote: Option<String>,
+    #[serde(default)]
+    pub pr_provider: Option<String>,
 }
 
 fn default_main_branch() -> String {
@@ -69,6 +71,8 @@ fn default_main_branch() -> String {
 #[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct HooksConfig {
     pub post_start: Option<String>,
+    #[serde(default)]
+    pub pre_pr: Option<String>,
     pub pre_finish: Option<String>,
     pub post_finish: Option<String>,
 }
@@ -163,6 +167,7 @@ impl Config {
                 main_branch: "main".to_string(),
                 worktree_root: default_worktree_root(repo_name),
                 remote: None,
+                pr_provider: None,
             }),
             ports: BTreeMap::new(),
             hooks: HooksConfig::default(),
@@ -184,6 +189,20 @@ impl Config {
     /// Returns the configured remote repository name, if specified.
     pub fn remote(&self) -> Option<&str> {
         self.project.as_ref().and_then(|p| p.remote.as_deref())
+    }
+
+    /// Returns the configured pull request forge provider override (`"github"` or `"gitlab"`), if specified.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use git_claw::core::config::Config;
+    ///
+    /// let cfg = Config::parse_toml_str("[project]\npr_provider = \"github\"\n", "repo").unwrap();
+    /// assert_eq!(cfg.pr_provider(), Some("github"));
+    /// ```
+    pub fn pr_provider(&self) -> Option<&str> {
+        self.project.as_ref().and_then(|p| p.pr_provider.as_deref())
     }
 
     /// Returns the configured worktree root path, falling back to centralized default if empty.
@@ -215,6 +234,9 @@ impl Config {
                 if other_proj.remote.is_some() {
                     self_proj.remote = other_proj.remote;
                 }
+                if other_proj.pr_provider.is_some() {
+                    self_proj.pr_provider = other_proj.pr_provider;
+                }
             } else {
                 self.project = Some(other_proj);
             }
@@ -226,6 +248,9 @@ impl Config {
 
         if other.hooks.post_start.is_some() {
             self.hooks.post_start = other.hooks.post_start;
+        }
+        if other.hooks.pre_pr.is_some() {
+            self.hooks.pre_pr = other.hooks.pre_pr;
         }
         if other.hooks.pre_finish.is_some() {
             self.hooks.pre_finish = other.hooks.pre_finish;
@@ -282,6 +307,7 @@ impl Config {
                 main_branch: "main".to_string(),
                 worktree_root: default_worktree_root(repo_name),
                 remote: None,
+                pr_provider: None,
             });
         }
 
@@ -364,5 +390,60 @@ copy_files = [".python-version", ".nvmrc"]
         assert_eq!(base.environment.r#type.as_deref(), Some("uv"));
         assert_eq!(base.environment.name.as_deref(), Some("custom-env"));
         assert_eq!(base.environment.copy_files, vec![".envrc".to_string()]);
+    }
+
+    #[test]
+    fn test_pr_config_parse_toml() {
+        let toml_str = r#"
+[project]
+main_branch = "main"
+pr_provider = "gitlab"
+
+[hooks]
+pre_pr = "cargo clippy -- -D warnings"
+"#;
+        let config = Config::parse_toml_str(toml_str, "test-repo").expect("parses toml");
+        assert_eq!(config.pr_provider(), Some("gitlab"));
+        assert_eq!(
+            config.hooks.pre_pr.as_deref(),
+            Some("cargo clippy -- -D warnings")
+        );
+    }
+
+    #[test]
+    fn test_pr_config_merge_with() {
+        let mut base = Config::default_for_repo("test-repo");
+        assert_eq!(base.pr_provider(), None);
+        assert_eq!(base.hooks.pre_pr, None);
+
+        let global = Config::parse_toml_str(
+            r#"
+[project]
+pr_provider = "github"
+
+[hooks]
+pre_pr = "cargo test"
+"#,
+            "test-repo",
+        )
+        .expect("parses global");
+        base.merge_with(global);
+        assert_eq!(base.pr_provider(), Some("github"));
+        assert_eq!(base.hooks.pre_pr.as_deref(), Some("cargo test"));
+
+        let local = Config::parse_toml_str(
+            r#"
+[project]
+pr_provider = "gitlab"
+
+[hooks]
+pre_pr = "cargo test --all"
+"#,
+            "test-repo",
+        )
+        .expect("parses local");
+        base.merge_with(local);
+        assert_eq!(base.pr_provider(), Some("gitlab"));
+        assert_eq!(base.hooks.pre_pr.as_deref(), Some("cargo test --all"));
     }
 }

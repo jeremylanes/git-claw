@@ -633,3 +633,235 @@ echo "OUT_PY=$PYTHONPATH"
         stdout
     );
 }
+
+#[test]
+fn test_generate_shell_hook_pr_sync_merge_content() {
+    let bash = generate_shell_hook("bash");
+    assert!(bash.contains("[ \"$1\" = \"pr\" ]"));
+    assert!(bash.contains("[ \"$1\" = \"pull-request\" ]"));
+    assert!(bash.contains("[ \"$1\" = \"mr\" ]"));
+    assert!(bash.contains("[ \"$2\" = \"sync\" ]"));
+    assert!(bash.contains("[ \"$2\" = \"merge\" ]"));
+
+    let fish = generate_shell_hook("fish");
+    assert!(fish.contains("contains -- \"$argv[1]\" pr pull-request mr"));
+    assert!(fish.contains("contains -- \"$argv[2]\" sync merge"));
+}
+
+fn setup_repo_for_pr_shell_hook() -> (
+    tempfile::TempDir,
+    tempfile::TempDir,
+    tempfile::TempDir,
+    tempfile::TempDir,
+) {
+    let remote_dir = tempdir().expect("remote dir");
+    let repo_dir = tempdir().expect("repo dir");
+    let wt_parent = tempdir().expect("wt parent dir");
+    let fake_bin = tempdir().expect("fake bin dir");
+
+    let init_remote = StdCommand::new("git")
+        .args(["init", "--bare", "-b", "main"])
+        .current_dir(remote_dir.path())
+        .output()
+        .expect("git init bare");
+    assert!(init_remote.status.success());
+
+    let repo_path = repo_dir.path();
+    let init = StdCommand::new("git")
+        .args(["init", "-b", "main"])
+        .current_dir(repo_path)
+        .output()
+        .expect("git init");
+    assert!(init.status.success());
+
+    let _ = StdCommand::new("git")
+        .args(["config", "user.name", "Tester"])
+        .current_dir(repo_path)
+        .output();
+    let _ = StdCommand::new("git")
+        .args(["config", "user.email", "tester@test.local"])
+        .current_dir(repo_path)
+        .output();
+    let add_remote = StdCommand::new("git")
+        .args([
+            "remote",
+            "add",
+            "origin",
+            &remote_dir.path().to_string_lossy(),
+        ])
+        .current_dir(repo_path)
+        .output()
+        .expect("add remote");
+    assert!(add_remote.status.success());
+
+    fs::write(repo_path.join("README.md"), "# PR Shell Hook\n").expect("write readme");
+    let config = format!(
+        "[project]\nmain_branch = \"main\"\nworktree_root = \"{}\"\npr_provider = \"github\"\n",
+        wt_parent.path().display()
+    );
+    fs::write(repo_path.join(".git-claw.toml"), config).expect("write config");
+
+    let add = StdCommand::new("git")
+        .args(["add", "."])
+        .current_dir(repo_path)
+        .output()
+        .expect("git add");
+    assert!(add.status.success());
+    let commit = StdCommand::new("git")
+        .args(["commit", "-m", "Initial"])
+        .current_dir(repo_path)
+        .output()
+        .expect("git commit");
+    assert!(commit.status.success());
+    let push = StdCommand::new("git")
+        .args(["push", "-u", "origin", "main"])
+        .current_dir(repo_path)
+        .output()
+        .expect("push main");
+    assert!(push.status.success());
+
+    // Create a mock `gh` CLI script returning MERGED for feature/sync-nav and OPEN for feature/merge-nav
+    let mock_gh = fake_bin.path().join("gh");
+    let script = r#"#!/bin/sh
+if [ "$1" = "pr" ] && [ "$2" = "view" ]; then
+    branch="$3"
+    if [ "$branch" = "feature/sync-nav" ]; then
+        printf '{"number":10,"url":"https://github.com/acme/demo/pull/10","headRefName":"feature/sync-nav","baseRefName":"main","state":"MERGED","isDraft":false,"reviewDecision":"APPROVED","mergeable":"UNKNOWN","headRefOid":"","statusCheckRollup":[]}\n'
+        exit 0
+    elif [ "$branch" = "feature/merge-nav" ]; then
+        printf '{"number":11,"url":"https://github.com/acme/demo/pull/11","headRefName":"feature/merge-nav","baseRefName":"main","state":"OPEN","isDraft":false,"reviewDecision":"APPROVED","mergeable":"MERGEABLE","headRefOid":"","statusCheckRollup":[]}\n'
+        exit 0
+    fi
+fi
+if [ "$1" = "pr" ] && [ "$2" = "merge" ]; then
+    exit 0
+fi
+echo "no pull requests found" >&2
+exit 1
+"#;
+    fs::write(&mock_gh, script).expect("write mock gh");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&mock_gh, fs::Permissions::from_mode(0o755)).expect("chmod mock gh");
+    }
+
+    (remote_dir, repo_dir, wt_parent, fake_bin)
+}
+
+#[test]
+fn test_shell_hook_pr_sync_and_merge_auto_cd_in_bash() {
+    let (_remote_dir, repo_dir, wt_parent, fake_bin) = setup_repo_for_pr_shell_hook();
+    let repo_path = repo_dir.path();
+    let canonical_root = repo_path.canonicalize().expect("canonicalize");
+
+    let bin_path = assert_cmd::cargo::cargo_bin("git-claw");
+    let bin_dir = bin_path.parent().expect("bin dir");
+
+    let hook_script = generate_shell_hook("bash");
+    let test_script = format!(
+        r#"
+export PATH="{}:{}:$PATH"
+{}
+
+cd "{}"
+git claw feature start sync-nav --cd
+echo "SYNC_WT: $(pwd)"
+git claw pr sync
+echo "AFTER_SYNC: $(pwd)"
+
+git claw feature start merge-nav --cd
+echo "MERGE_WT: $(pwd)"
+git claw mr merge --squash
+echo "AFTER_MERGE: $(pwd)"
+"#,
+        fake_bin.path().display(),
+        bin_dir.display(),
+        hook_script,
+        repo_path.display()
+    );
+
+    let output = StdCommand::new("bash")
+        .args(["-c", &test_script])
+        .output()
+        .expect("run bash");
+
+    assert!(
+        output.status.success(),
+        "bash failed: stdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let sync_wt = wt_parent.path().join("sync-nav");
+    let merge_wt = wt_parent.path().join("merge-nav");
+    assert!(!sync_wt.exists());
+    assert!(!merge_wt.exists());
+
+    assert!(
+        stdout.contains(&format!("AFTER_SYNC: {}", canonical_root.display()))
+            || stdout.contains(&format!("AFTER_SYNC: {}", repo_path.display())),
+        "expected auto-cd back to main after pr sync, got:\n{}",
+        stdout
+    );
+    assert!(
+        stdout.contains(&format!("AFTER_MERGE: {}", canonical_root.display()))
+            || stdout.contains(&format!("AFTER_MERGE: {}", repo_path.display())),
+        "expected auto-cd back to main after mr merge, got:\n{}",
+        stdout
+    );
+}
+
+#[test]
+fn test_shell_hook_pr_sync_auto_cd_in_fish() {
+    if StdCommand::new("fish").arg("--version").output().is_err() {
+        return;
+    }
+
+    let (_remote_dir, repo_dir, wt_parent, fake_bin) = setup_repo_for_pr_shell_hook();
+    let repo_path = repo_dir.path();
+    let canonical_root = repo_path.canonicalize().expect("canonicalize");
+
+    let bin_path = assert_cmd::cargo::cargo_bin("git-claw");
+    let bin_dir = bin_path.parent().expect("bin dir");
+
+    let hook_script = generate_shell_hook("fish");
+    let test_script = format!(
+        r#"
+set -gx PATH "{}" "{}" $PATH
+{}
+
+cd "{}"
+git claw feature start sync-nav --cd
+echo "SYNC_WT: " (pwd)
+git claw pr sync
+echo "AFTER_SYNC: " (pwd)
+"#,
+        fake_bin.path().display(),
+        bin_dir.display(),
+        hook_script,
+        repo_path.display()
+    );
+
+    let output = StdCommand::new("fish")
+        .args(["-c", &test_script])
+        .output()
+        .expect("run fish");
+
+    assert!(
+        output.status.success(),
+        "fish failed: stdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(!wt_parent.path().join("sync-nav").exists());
+    assert!(
+        stdout.contains(&format!("AFTER_SYNC:  {}", canonical_root.display()))
+            || stdout.contains(&format!("AFTER_SYNC:  {}", repo_path.display())),
+        "expected fish auto-cd back to main after pr sync, got:\n{}",
+        stdout
+    );
+}

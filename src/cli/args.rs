@@ -83,6 +83,12 @@ pub enum Commands {
         #[arg(long)]
         json: bool,
     },
+    /// Manage Pull Requests / Merge Requests for active worktrees
+    #[command(alias = "pull-request", alias = "mr", long_about = None)]
+    Pr {
+        #[command(subcommand)]
+        action: PrAction,
+    },
     /// List all active worktree slots
     List {
         /// Output structured JSON summary to stdout
@@ -218,6 +224,125 @@ pub enum SpikeAction {
         /// Output structured JSON summary to stdout
         #[arg(long)]
         json: bool,
+    },
+}
+
+/// Subcommands for Pull Request / Merge Request orchestration (`git claw pr`).
+///
+/// # Examples
+///
+/// ```
+/// use git_claw::cli::{Cli, Commands, PrAction};
+///
+/// let cli = Cli::try_parse_from_args(["git-claw", "pr", "status", "--all", "--json"]).unwrap();
+/// assert!(matches!(
+///     cli.command,
+///     Some(Commands::Pr { action: PrAction::Status { all: true, json: true, .. } })
+/// ));
+/// ```
+#[derive(Subcommand, Debug, Clone, PartialEq, Eq)]
+pub enum PrAction {
+    /// Push branch and create (or reuse) a Pull Request / Merge Request
+    #[command(long_about = None)]
+    Create {
+        /// Worktree name (inferred from cwd if omitted)
+        name: Option<String>,
+        /// Pull Request title
+        #[arg(long, short = 't')]
+        title: Option<String>,
+        /// Pull Request body/description
+        #[arg(long, short = 'b')]
+        body: Option<String>,
+        /// Create Pull Request as a draft
+        #[arg(long)]
+        draft: bool,
+        /// Target base branch (defaults to configured main_branch)
+        #[arg(long)]
+        base: Option<String>,
+        /// Remote repository name (defaults to configured remote or origin)
+        #[arg(long)]
+        remote: Option<String>,
+        /// Open the Pull Request in the browser after creation
+        #[arg(long)]
+        web: bool,
+        /// Force PR creation even if pre_pr hook fails
+        #[arg(long)]
+        force: bool,
+        /// Output structured JSON summary to stdout
+        #[arg(long)]
+        json: bool,
+    },
+    /// Inspect Pull Request / Merge Request status (read-only)
+    #[command(long_about = None)]
+    Status {
+        /// Worktree name (inferred from cwd or shows all if run from primary root)
+        name: Option<String>,
+        /// Show Pull Request status for all active non-spike worktrees
+        #[arg(long, short = 'a')]
+        all: bool,
+        /// Remote repository name (defaults to configured remote or origin)
+        #[arg(long)]
+        remote: Option<String>,
+        /// Output structured JSON summary to stdout
+        #[arg(long)]
+        json: bool,
+    },
+    /// Sync merged Pull Requests, remove finished worktrees, and pull main
+    #[command(long_about = None)]
+    Sync {
+        /// Worktree name (inferred from cwd or syncs all if run from primary root)
+        name: Option<String>,
+        /// Sync all active non-spike worktrees
+        #[arg(long, short = 'a')]
+        all: bool,
+        /// Remote repository name (defaults to configured remote or origin)
+        #[arg(long)]
+        remote: Option<String>,
+        /// Keep remote branch instead of deleting it after sync
+        #[arg(long, short = 'k')]
+        keep_remote: bool,
+        /// Bypass dirty worktree and post-merge commit safety guards
+        #[arg(long)]
+        force: bool,
+        /// Output structured JSON summary to stdout
+        #[arg(long)]
+        json: bool,
+    },
+    /// Merge a Pull Request on the forge and clean up its worktree atomically
+    #[command(long_about = None)]
+    Merge {
+        /// Worktree name (inferred from cwd if omitted)
+        name: Option<String>,
+        /// Squash commits when merging
+        #[arg(long, conflicts_with_all = ["rebase", "merge"])]
+        squash: bool,
+        /// Rebase commits when merging
+        #[arg(long, conflicts_with_all = ["squash", "merge"])]
+        rebase: bool,
+        /// Create a merge commit when merging
+        #[arg(long, conflicts_with_all = ["squash", "rebase"])]
+        merge: bool,
+        /// Remote repository name (defaults to configured remote or origin)
+        #[arg(long)]
+        remote: Option<String>,
+        /// Keep remote branch instead of deleting it after merge
+        #[arg(long, short = 'k')]
+        keep_remote: bool,
+        /// Bypass dirty worktree safety guard before merging
+        #[arg(long)]
+        force: bool,
+        /// Output structured JSON summary to stdout
+        #[arg(long)]
+        json: bool,
+    },
+    /// Open the Pull Request / Merge Request in the browser
+    #[command(long_about = None)]
+    Open {
+        /// Worktree name (inferred from cwd if omitted)
+        name: Option<String>,
+        /// Remote repository name (defaults to configured remote or origin)
+        #[arg(long)]
+        remote: Option<String>,
     },
 }
 

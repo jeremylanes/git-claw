@@ -10,6 +10,7 @@
 - [Setup & Installation](#setup--installation)
 - [Getting Started](#getting-started)
 - [Features](#features)
+- [Pull Requests & Merge Requests](#pull-requests--merge-requests)
 - [Bugfixes & Hotfixes](#bugfixes--hotfixes)
 - [Spikes (Disposable POCs)](#spikes-disposable-pocs)
 - [Docker, Test DBs & Environments](#docker-test-dbs--environments)
@@ -53,7 +54,7 @@ Unlike traditional Git workflows that swap branches in-place inside one director
 
 ### Shell Integration (`shell-hook`)
 
-Enable auto-cd navigation (`--cd` on `start`, automatic return to `main` on `finish` and `spike drop`, plus `claw cd`) and automatic `.env.worktree` activation (exporting slot ports, `CLAW_DEFAULT_PORT`, and `CLAW_PYTHONPATH` on directory entry, and restoring on exit — including zero-config Django `runserver` port adaptation):
+Enable auto-cd navigation (`--cd` on `start`, automatic return to `main` on `finish`, `spike drop`, `pr sync`, and `pr merge` including aliases `pull-request` / `mr`, plus `claw cd`) and automatic `.env.worktree` activation (exporting slot ports, `CLAW_DEFAULT_PORT`, and `CLAW_PYTHONPATH` on directory entry, and restoring on exit — including zero-config Django `runserver` port adaptation):
 
 | Shell | Setup Command |
 |---|---|
@@ -135,6 +136,21 @@ git claw feature start my-first-feature
 | **Keep remote branch** | Preserves remote branch while cleaning up locally | `git claw finish auth-flow --keep-remote` |
 | **Force finish** | Continues merge even if `pre_finish` hook exits non-zero | `git claw finish auth-flow --force` |
 | **Finish (JSON)** | Emits `{ name, branch, target_branch, slot_id, primary_root, remote_deleted }` | `git claw finish auth-flow --json` |
+
+---
+
+## Pull Requests & Merge Requests
+
+Delegates to authenticated `gh` (GitHub) or `glab` (GitLab) CLIs auto-detected from remote URL or set via `[project].pr_provider = "github" | "gitlab"`. Aliases: `git claw pull-request`, `git claw mr`.
+
+| Action | Description | Command |
+|---|---|---|
+| **Create PR (idempotent)** | Runs `[hooks].pre_pr`, auto-pushes branch, creates or reuses open PR | `git claw pr create [--draft] [-t "Title"] [-b "Body"] [--base main] [--web]` |
+| **Inspect PR status** | Read-only PR state, review decision, CI checks, mergeability, and URL | `git claw pr status` / `git claw pr status --all` |
+| **Sync merged PR** | Verifies clean tree and HEAD SHA, removes worktree/branch, frees slot, runs `post_finish`, pulls `main --ff-only` | `git claw pr sync` / `git claw pr sync --all [-k\|--keep-remote] [--force]` |
+| **Merge PR & cleanup** | Merges on forge and chains into full teardown and `main` pull | `git claw pr merge [--squash\|--rebase\|--merge] [-k\|--keep-remote] [--force]` |
+| **Open in browser** | Opens the active or named worktree PR/MR in the web browser | `git claw pr open [name]` |
+| **Machine-readable JSON** | Emits single-document JSON for `create`, `status`, `sync`, and `merge` | `git claw pr status --all --json` |
 
 ---
 
@@ -225,6 +241,11 @@ Synchronizes `Cargo.toml` (`Cargo.lock` via `cargo check`) and `pyproject.toml` 
 | `git claw spike start <name> [--isolated] [--cd] [--json]` | Create disposable experiment worktree |
 | `git claw spike drop <name> [--json]` | Discard spike worktree and branch without merging |
 | `git claw publish [<name>] [--remote <r>] [--json]` | Push worktree branch to remote with upstream tracking |
+| `git claw pr create [<name>] [-t\|--title <t>] [-b\|--body <b>] [--draft] [--base <br>] [--remote <r>] [--web] [--force] [--json]` | Push branch and create/reuse PR or MR (aliases: `pull-request`, `mr`) |
+| `git claw pr status [<name>] [-a\|--all] [--remote <r>] [--json]` | Read-only inspection of PR state, reviews, CI checks, and mergeability |
+| `git claw pr sync [<name>] [-a\|--all] [--remote <r>] [-k\|--keep-remote] [--force] [--json]` | Clean up merged PR worktrees, release slots, run `post_finish`, pull `main` |
+| `git claw pr merge [<name>] [--squash\|--rebase\|--merge] [--remote <r>] [-k\|--keep-remote] [--force] [--json]` | Merge PR on forge and clean up worktree atomically |
+| `git claw pr open [<name>] [--remote <r>]` | Open PR/MR in web browser |
 | `git claw finish [<name>] [--force] [-k\|--keep-remote] [--json]` | Run hooks, merge into `main`, delete branch, and cleanup |
 | `git claw open [<name>]` | Open worktree directory in configured editor |
 | `git claw run [<name>] <cmd...>` | Execute command inside worktree with `.env.worktree` |
