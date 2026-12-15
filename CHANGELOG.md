@@ -1,5 +1,11 @@
 # Changelog
 
+## [v0.8.4] - 2026-12-15
+
+### Other Changes
+
+- consolidate macOS/Linux release targets and upgrade GitHub Actions to Node 24
+
 ## [v0.8.3] - 2026-12-15
 
 ### Other Changes
