@@ -1,5 +1,11 @@
 # Changelog
 
+## [v0.9.0] - 2026-12-16
+
+### Features
+
+- **issue**: add issue-to-worktree-to-PR pipeline (list, view, start) with automatic Closes #id linking
+
 ## [v0.8.4] - 2026-12-15
 
 ### Other Changes
