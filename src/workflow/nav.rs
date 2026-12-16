@@ -87,6 +87,15 @@ fn resolve_target_worktree_path(
             }
             let slot = registry
                 .find_by_name(target_name)
+                .or_else(|| registry.slots.iter().find(|s| s.branch == target_name))
+                .or_else(|| {
+                    target_name
+                        .strip_prefix('#')
+                        .unwrap_or(target_name)
+                        .parse::<u64>()
+                        .ok()
+                        .and_then(|num| registry.find_by_issue(num))
+                })
                 .ok_or_else(|| WorkflowError::WorktreeNotFound(target_name.to_string()))?;
             Ok(PathBuf::from(&slot.path))
         }

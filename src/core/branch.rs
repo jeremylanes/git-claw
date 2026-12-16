@@ -74,6 +74,102 @@ pub fn validate_leaf_name(name: &str) -> Result<(), BranchError> {
     Ok(())
 }
 
+/// Infers a [`BranchType`] from issue labels (case-insensitive).
+///
+/// Priority order:
+/// 1. Hotfix labels (`hotfix`, `critical`, `security`, `urgent`, `sev0`, `sev1`) -> [`BranchType::Hotfix`]
+/// 2. Bugfix labels (`bug`, `defect`, `fix`, `type:bug`, `kind/bug`) -> [`BranchType::Bugfix`]
+/// 3. Fallback -> [`BranchType::Feature`]
+///
+/// # Examples
+///
+/// ```
+/// use git_claw::core::branch::{infer_branch_type_from_labels, BranchType};
+///
+/// assert_eq!(
+///     infer_branch_type_from_labels(&["bug".to_string()]),
+///     BranchType::Bugfix
+/// );
+/// assert_eq!(
+///     infer_branch_type_from_labels(&["bug".to_string(), "security".to_string()]),
+///     BranchType::Hotfix
+/// );
+/// assert_eq!(
+///     infer_branch_type_from_labels(&["enhancement".to_string()]),
+///     BranchType::Feature
+/// );
+/// ```
+pub fn infer_branch_type_from_labels(labels: &[String]) -> BranchType {
+    let normalized: Vec<String> = labels
+        .iter()
+        .map(|l| l.trim().to_ascii_lowercase())
+        .collect();
+
+    if normalized.iter().any(|l| {
+        matches!(
+            l.as_str(),
+            "hotfix" | "critical" | "security" | "urgent" | "sev0" | "sev1"
+        )
+    }) {
+        return BranchType::Hotfix;
+    }
+
+    if normalized.iter().any(|l| {
+        matches!(
+            l.as_str(),
+            "bug" | "defect" | "fix" | "type:bug" | "kind/bug"
+        )
+    }) {
+        return BranchType::Bugfix;
+    }
+
+    BranchType::Feature
+}
+
+/// Derives a kebab-case leaf worktree name `<number>-<slug>` from an issue number and title.
+///
+/// Non-ASCII and non-alphanumeric characters are collapsed into single `-` separators,
+/// truncated cleanly to at most 40 characters for the slug portion, and guaranteed to pass
+/// [`validate_leaf_name`]. Falls back to `issue-<number>` if the title yields no ASCII
+/// alphanumeric characters.
+///
+/// # Examples
+///
+/// ```
+/// use git_claw::core::branch::{slugify_issue_title, validate_leaf_name};
+///
+/// let slug = slugify_issue_title(42, "Fix OAuth2 login crash!");
+/// assert_eq!(slug, "42-fix-oauth2-login-crash");
+/// assert!(validate_leaf_name(&slug).is_ok());
+///
+/// assert_eq!(slugify_issue_title(7, "!!!"), "issue-7");
+/// ```
+pub fn slugify_issue_title(number: u64, title: &str) -> String {
+    const MAX_SLUG_LEN: usize = 40;
+
+    let mut slug = String::new();
+    for ch in title.chars() {
+        if ch.is_ascii_alphanumeric() {
+            slug.push(ch.to_ascii_lowercase());
+        } else if !slug.is_empty() && !slug.ends_with('-') {
+            slug.push('-');
+        }
+    }
+
+    let trimmed = slug.trim_matches('-');
+    let capped = if trimmed.len() > MAX_SLUG_LEN {
+        trimmed[..MAX_SLUG_LEN].trim_end_matches('-')
+    } else {
+        trimmed
+    };
+
+    if capped.is_empty() {
+        format!("issue-{}", number)
+    } else {
+        format!("{}-{}", number, capped)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

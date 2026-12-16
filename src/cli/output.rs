@@ -30,8 +30,10 @@ pub struct WorktreeRow {
 ///     path: "/tmp/wt/auth".to_string(),
 ///     ports: BTreeMap::from([("PORT_WEB".to_string(), 8001)]),
 ///     status: "active".to_string(),
+///     issue_number: Some(42),
 /// };
 /// assert_eq!(item.slot_id, 1);
+/// assert_eq!(item.issue_number, Some(42));
 /// ```
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct WorktreeListItem {
@@ -41,6 +43,8 @@ pub struct WorktreeListItem {
     pub path: String,
     pub ports: BTreeMap<String, u16>,
     pub status: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub issue_number: Option<u64>,
 }
 
 /// Structured output emitted by `git-claw list --json`.
@@ -367,6 +371,115 @@ pub struct PrMergeSummary {
     pub main_pulled: bool,
 }
 
+/// Structured forge issue row emitted inside `git-claw issue list --json`.
+///
+/// # Examples
+///
+/// ```
+/// use git_claw::cli::output::IssueListItem;
+///
+/// let item = IssueListItem {
+///     number: 42,
+///     title: "Fix login crash".to_string(),
+///     state: "OPEN".to_string(),
+///     labels: vec!["bug".to_string()],
+///     assignees: vec!["alice".to_string()],
+///     url: "https://github.com/acme/repo/issues/42".to_string(),
+/// };
+/// assert_eq!(item.number, 42);
+/// ```
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct IssueListItem {
+    pub number: u64,
+    pub title: String,
+    pub state: String,
+    pub labels: Vec<String>,
+    pub assignees: Vec<String>,
+    pub url: String,
+}
+
+/// Structured output emitted by `git-claw issue list --json`.
+///
+/// # Examples
+///
+/// ```
+/// use git_claw::cli::output::IssueListSummary;
+///
+/// let summary = IssueListSummary { issues: vec![] };
+/// assert!(summary.issues.is_empty());
+/// ```
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct IssueListSummary {
+    pub issues: Vec<IssueListItem>,
+}
+
+/// Structured output emitted by `git-claw issue view --json`.
+///
+/// # Examples
+///
+/// ```
+/// use git_claw::cli::output::IssueViewSummary;
+///
+/// let summary = IssueViewSummary {
+///     number: 42,
+///     title: "Fix login crash".to_string(),
+///     state: "OPEN".to_string(),
+///     labels: vec!["bug".to_string()],
+///     assignees: vec!["alice".to_string()],
+///     url: "https://github.com/acme/repo/issues/42".to_string(),
+///     body: "Steps to reproduce".to_string(),
+/// };
+/// assert_eq!(summary.number, 42);
+/// ```
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct IssueViewSummary {
+    pub number: u64,
+    pub title: String,
+    pub state: String,
+    pub labels: Vec<String>,
+    pub assignees: Vec<String>,
+    pub url: String,
+    pub body: String,
+}
+
+/// Structured output emitted by `git-claw issue start --json`.
+///
+/// # Examples
+///
+/// ```
+/// use git_claw::cli::output::IssueStartSummary;
+/// use std::collections::BTreeMap;
+///
+/// let summary = IssueStartSummary {
+///     slot_id: 1,
+///     name: "42-fix-login".to_string(),
+///     branch: "bugfix/42-fix-login".to_string(),
+///     path: "/tmp/wt/42-fix-login".to_string(),
+///     ports: BTreeMap::new(),
+///     test_database: Some("test_repo_slot_1".to_string()),
+///     issue_number: 42,
+///     issue_title: "Fix login".to_string(),
+///     issue_url: "https://github.com/acme/repo/issues/42".to_string(),
+///     issue_labels: vec!["bug".to_string()],
+///     issue_body: "Details".to_string(),
+/// };
+/// assert_eq!(summary.issue_number, 42);
+/// ```
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct IssueStartSummary {
+    pub slot_id: u32,
+    pub name: String,
+    pub branch: String,
+    pub path: String,
+    pub ports: BTreeMap<String, u16>,
+    pub test_database: Option<String>,
+    pub issue_number: u64,
+    pub issue_title: String,
+    pub issue_url: String,
+    pub issue_labels: Vec<String>,
+    pub issue_body: String,
+}
+
 /// Serializes `value` as pretty-printed JSON and writes a single JSON document to stdout.
 ///
 /// # Examples
@@ -597,5 +710,156 @@ pub fn print_pr_status_table(items: &[PrStatusItem]) {
             item.mergeable,
             url_str.bright_black(),
         );
+    }
+}
+
+/// Prints open forge issues in an aligned ASCII table.
+///
+/// # Examples
+///
+/// ```
+/// use git_claw::cli::output::{print_issue_list_table, IssueListItem};
+///
+/// print_issue_list_table(&[IssueListItem {
+///     number: 42,
+///     title: "Fix login crash".to_string(),
+///     state: "OPEN".to_string(),
+///     labels: vec!["bug".to_string()],
+///     assignees: vec!["alice".to_string()],
+///     url: "https://github.com/acme/repo/issues/42".to_string(),
+/// }]);
+/// ```
+pub fn print_issue_list_table(items: &[IssueListItem]) {
+    if items.is_empty() {
+        println!("No open issues found.");
+        return;
+    }
+
+    let num_header = "ISSUE";
+    let state_header = "STATE";
+    let labels_header = "LABELS";
+    let assignees_header = "ASSIGNEES";
+    let title_header = "TITLE";
+
+    let num_labels: Vec<String> = items.iter().map(|i| format!("#{}", i.number)).collect();
+    let label_strs: Vec<String> = items
+        .iter()
+        .map(|i| {
+            if i.labels.is_empty() {
+                "-".to_string()
+            } else {
+                i.labels.join(", ")
+            }
+        })
+        .collect();
+    let assignee_strs: Vec<String> = items
+        .iter()
+        .map(|i| {
+            if i.assignees.is_empty() {
+                "-".to_string()
+            } else {
+                i.assignees.join(", ")
+            }
+        })
+        .collect();
+
+    let num_w = num_labels
+        .iter()
+        .map(|s| s.len())
+        .max()
+        .unwrap_or(0)
+        .max(num_header.len());
+    let state_w = items
+        .iter()
+        .map(|i| i.state.len())
+        .max()
+        .unwrap_or(0)
+        .max(state_header.len());
+    let labels_w = label_strs
+        .iter()
+        .map(|s| s.len())
+        .max()
+        .unwrap_or(0)
+        .max(labels_header.len());
+    let assignees_w = assignee_strs
+        .iter()
+        .map(|s| s.len())
+        .max()
+        .unwrap_or(0)
+        .max(assignees_header.len());
+
+    println!(
+        "{:<num_w$}  {:<state_w$}  {:<labels_w$}  {:<assignees_w$}  {}",
+        num_header.bold(),
+        state_header.bold(),
+        labels_header.bold(),
+        assignees_header.bold(),
+        title_header.bold(),
+    );
+
+    for (idx, item) in items.iter().enumerate() {
+        let styled_state = match item.state.as_str() {
+            "OPEN" => item.state.green(),
+            "CLOSED" => item.state.red(),
+            _ => item.state.bright_black(),
+        };
+        println!(
+            "{:<num_w$}  {:<state_w$}  {:<labels_w$}  {:<assignees_w$}  {}",
+            num_labels[idx].cyan(),
+            styled_state,
+            label_strs[idx].yellow(),
+            assignee_strs[idx].bright_black(),
+            item.title,
+        );
+    }
+}
+
+/// Prints full details of a single forge issue in human-readable format.
+///
+/// # Examples
+///
+/// ```
+/// use git_claw::cli::output::{print_issue_view, IssueViewSummary};
+///
+/// print_issue_view(&IssueViewSummary {
+///     number: 42,
+///     title: "Fix login crash".to_string(),
+///     state: "OPEN".to_string(),
+///     labels: vec!["bug".to_string()],
+///     assignees: vec!["alice".to_string()],
+///     url: "https://github.com/acme/repo/issues/42".to_string(),
+///     body: "Steps to reproduce...".to_string(),
+/// });
+/// ```
+pub fn print_issue_view(issue: &IssueViewSummary) {
+    let styled_state = match issue.state.as_str() {
+        "OPEN" => issue.state.green(),
+        "CLOSED" => issue.state.red(),
+        _ => issue.state.bright_black(),
+    };
+    println!(
+        "{} {} [{}]",
+        format!("#{}", issue.number).cyan().bold(),
+        issue.title.bold(),
+        styled_state
+    );
+    if !issue.url.is_empty() {
+        println!("URL:       {}", issue.url.bright_black());
+    }
+    let labels = if issue.labels.is_empty() {
+        "-".to_string()
+    } else {
+        issue.labels.join(", ")
+    };
+    let assignees = if issue.assignees.is_empty() {
+        "-".to_string()
+    } else {
+        issue.assignees.join(", ")
+    };
+    println!("Labels:    {}", labels.yellow());
+    println!("Assignees: {}", assignees);
+    if !issue.body.trim().is_empty() {
+        println!();
+        println!("{}", issue.body.trim_end());
     }
 }

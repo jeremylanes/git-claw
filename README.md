@@ -22,8 +22,8 @@ Raw `git worktree` isolates source files, not runtime environments. Run two or t
 - **Deterministic Slots & Ports**: Advisory-locked sequential slots (`fd-lock`), shifted ports (`Base Port + Slot ID`), automatic framework inference (Django, Vite, Rails, Node), and a non-invasive Python `sitecustomize.py` shim for `manage.py runserver`.
 - **Docker Compose & Test DB Isolation**: Generates `docker-compose.override.yml` (`container_name: !reset`, shared external networks, `scale: 0` on shared services) and injects per-slot `TEST_DATABASE_NAME` / `CLAW_TEST_DB`.
 - **Shell & Toolchain Integration**: Native `bash`, `zsh`, and `fish` hooks auto-load `.env.worktree` on directory entry, restore cleanly on exit, and propagate `pyenv`, `uv`/`.venv`, `.nvmrc`, and `.envrc`.
-- **Pull Request / Merge Request Orchestration**: Create, inspect, sync, merge, and open GitHub (`gh`) or GitLab (`glab`) PRs with squash-safe cleanup, safety guards, and fast-forward `main` pulls.
-- **AI Agent Ready**: Structured `--json` output across inspection, lifecycle, and PR commands, paired with a ready-to-use agent skill.
+- **Issue-to-PR Orchestration**: List, view, and start worktrees from GitHub (`gh`) or GitLab (`glab`) issues, then create (auto-linking `Closes #<id>`), inspect, sync, merge, and open PRs with squash-safe cleanup and fast-forward `main` pulls.
+- **AI Agent Ready**: Structured `--json` output across inspection, issue, lifecycle, and PR commands, paired with a ready-to-use agent skill.
 - **Zero-Touch Ergonomics**: Works out of the box with zero configuration, integrates with [Herdr](https://github.com/jeremylanes/herdr), auto-reclaims orphaned slots, and automates Conventional Commit releases.
 
 ---

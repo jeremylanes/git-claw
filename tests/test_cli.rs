@@ -172,3 +172,122 @@ fn test_pr_cli_arg_parsing_and_merge_strategy_conflicts() {
     let conflict = Cli::try_parse_from_args(["git-claw", "pr", "merge", "--squash", "--rebase"]);
     assert!(conflict.is_err());
 }
+
+#[test]
+fn test_issue_help_and_aliases() {
+    for sub in ["issue", "issues"] {
+        let mut cmd = Command::cargo_bin("git-claw").expect("binary exists");
+        cmd.args([sub, "--help"]);
+        cmd.assert()
+            .success()
+            .stdout(predicate::str::contains("list"))
+            .stdout(predicate::str::contains("view"))
+            .stdout(predicate::str::contains("start"))
+            .stdout(predicate::str::contains("# Examples").not());
+    }
+
+    let mut list_cmd = Command::cargo_bin("git-claw").expect("binary exists");
+    list_cmd.args(["issue", "list", "--help"]);
+    list_cmd
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("--mine"))
+        .stdout(predicate::str::contains("--label"))
+        .stdout(predicate::str::contains("--limit"))
+        .stdout(predicate::str::contains("--json"));
+
+    let mut view_cmd = Command::cargo_bin("git-claw").expect("binary exists");
+    view_cmd.args(["issue", "view", "--help"]);
+    view_cmd
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("<NUMBER>"))
+        .stdout(predicate::str::contains("--web"))
+        .stdout(predicate::str::contains("--json"));
+
+    let mut start_cmd = Command::cargo_bin("git-claw").expect("binary exists");
+    start_cmd.args(["issue", "start", "--help"]);
+    start_cmd
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("<NUMBER>"))
+        .stdout(predicate::str::contains("--type"))
+        .stdout(predicate::str::contains("--name"))
+        .stdout(predicate::str::contains("--isolated"))
+        .stdout(predicate::str::contains("--cd"))
+        .stdout(predicate::str::contains("--force"))
+        .stdout(predicate::str::contains("--json"));
+}
+
+#[test]
+fn test_issue_cli_arg_parsing() {
+    use git_claw::cli::{Cli, Commands, IssueAction};
+
+    let list = Cli::try_parse_from_args([
+        "git-claw", "claw", "issues", "list", "--mine", "-l", "bug", "--limit", "15", "--json",
+    ])
+    .expect("parses issues list");
+    assert!(matches!(
+        list.command,
+        Some(Commands::Issue {
+            action: IssueAction::List {
+                mine: true,
+                label: Some(_),
+                limit: 15,
+                json: true,
+                ..
+            }
+        })
+    ));
+
+    let view = Cli::try_parse_from_args(["git-claw", "issue", "view", "42", "--web", "--json"])
+        .expect("parses issue view");
+    assert!(matches!(
+        view.command,
+        Some(Commands::Issue {
+            action: IssueAction::View {
+                number: 42,
+                web: true,
+                json: true,
+                ..
+            }
+        })
+    ));
+
+    let start = Cli::try_parse_from_args([
+        "git-claw",
+        "issue",
+        "start",
+        "--type",
+        "bugfix",
+        "42",
+        "--name",
+        "custom-wt",
+        "--isolated",
+        "--cd",
+        "--force",
+        "--remote",
+        "upstream",
+        "--json",
+    ])
+    .expect("parses issue start");
+    assert!(matches!(
+        start.command,
+        Some(Commands::Issue {
+            action: IssueAction::Start {
+                number: 42,
+                branch_type: Some(_),
+                name: Some(_),
+                isolated: true,
+                cd: true,
+                force: true,
+                remote: Some(_),
+                json: true,
+            }
+        })
+    ));
+
+    let bad_type =
+        Cli::try_parse_from_args(["git-claw", "issue", "start", "42", "--type", "spike"]);
+    assert!(bad_type.is_err());
+}

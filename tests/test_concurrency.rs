@@ -36,6 +36,8 @@ fn test_concurrent_slot_allocation_stress() {
                 branch: format!("feature/worker-{}", i),
                 path: format!("/path/worker-{}", i),
                 allocated_at: "1000".to_string(),
+                issue_number: None,
+                issue_title: None,
             });
 
             registry

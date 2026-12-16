@@ -48,3 +48,10 @@ slug = "epic-pr-workflow"
 title = "Pull Request Lifecycle Orchestration (create, status, sync, merge, open)"
 covers = ["FR-4", "FR-8", "FR-13", "FR-15"]
 after = [{ epic = 6, needs = "Worktree lifecycle, shell-hook auto-cd, and structured JSON output" }]
+
+[[epic]]
+id = 8
+slug = "epic-issue-to-pr-workflow"
+title = "Issue-to-Worktree-to-PR Pipeline (list, view, start & auto Closes #id)"
+covers = ["FR-3", "FR-8", "FR-13", "FR-15"]
+after = [{ epic = 7, needs = "Forge PrProvider abstraction (gh/glab), pr create, and JSON summaries" }]

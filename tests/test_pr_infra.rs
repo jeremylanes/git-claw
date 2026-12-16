@@ -1,7 +1,12 @@
+use git_claw::core::branch::{
+    infer_branch_type_from_labels, slugify_issue_title, validate_leaf_name, BranchType,
+};
 use git_claw::infra::error::PrError;
 use git_claw::infra::pr::{
-    detect_forge_kind, parse_gh_pr_list_json, parse_gh_pr_view_json, parse_glab_mr_list_json,
-    parse_glab_mr_view_json, ChecksState, ForgeKind, MergeableState, PrState, ReviewDecision,
+    detect_forge_kind, issue_provider_for_forge, parse_gh_issue_json, parse_gh_issue_list_json,
+    parse_gh_pr_list_json, parse_gh_pr_view_json, parse_glab_issue_json,
+    parse_glab_issue_list_json, parse_glab_mr_list_json, parse_glab_mr_view_json, ChecksState,
+    ForgeKind, IssueListFilter, MergeableState, PrState, ReviewDecision,
 };
 
 #[test]
@@ -291,4 +296,230 @@ fn test_parse_gh_pr_list_json_selection_priority_and_null_fields() {
         .expect("draft open beats merged");
     assert_eq!(best_draft.number, 6);
     assert_eq!(best_draft.state, PrState::Draft);
+}
+
+#[test]
+fn test_parse_gh_issue_json_full_and_null_fields() {
+    let full = r#"{
+        "number": 42,
+        "title": "Fix OAuth2 login crash",
+        "body": "Steps to reproduce...",
+        "state": "OPEN",
+        "url": "https://github.com/acme/repo/issues/42",
+        "labels": [{"name": "bug"}, {"name": "auth"}],
+        "assignees": [{"login": "alice"}, {"login": "bob"}]
+    }"#;
+
+    let issue = parse_gh_issue_json(full).expect("parses full gh issue");
+    assert_eq!(issue.number, 42);
+    assert_eq!(issue.title, "Fix OAuth2 login crash");
+    assert_eq!(issue.body, "Steps to reproduce...");
+    assert_eq!(issue.state, "OPEN");
+    assert_eq!(issue.url, "https://github.com/acme/repo/issues/42");
+    assert_eq!(issue.labels, vec!["bug".to_string(), "auth".to_string()]);
+    assert_eq!(
+        issue.assignees,
+        vec!["alice".to_string(), "bob".to_string()]
+    );
+
+    let nullable = r#"{
+        "number": 43,
+        "title": "Empty body issue",
+        "body": null,
+        "state": "CLOSED",
+        "url": "https://github.com/acme/repo/issues/43",
+        "labels": null,
+        "assignees": null
+    }"#;
+
+    let issue2 = parse_gh_issue_json(nullable).expect("parses nullable gh issue");
+    assert_eq!(issue2.number, 43);
+    assert_eq!(issue2.body, "");
+    assert_eq!(issue2.state, "CLOSED");
+    assert!(issue2.labels.is_empty());
+    assert!(issue2.assignees.is_empty());
+
+    assert!(matches!(
+        parse_gh_issue_json("{invalid"),
+        Err(PrError::ParseError { .. })
+    ));
+}
+
+#[test]
+fn test_parse_gh_issue_list_json() {
+    assert!(parse_gh_issue_list_json("[]").unwrap().is_empty());
+
+    let raw = r#"[
+        {
+            "number": 10,
+            "title": "Add dark mode",
+            "body": "Theme toggle",
+            "state": "OPEN",
+            "url": "https://github.com/acme/repo/issues/10",
+            "labels": [{"name": "enhancement"}],
+            "assignees": []
+        },
+        {
+            "number": 11,
+            "title": "Urgent security patch",
+            "body": null,
+            "state": "OPEN",
+            "url": "https://github.com/acme/repo/issues/11",
+            "labels": [{"name": "security"}],
+            "assignees": [{"login": "carol"}]
+        }
+    ]"#;
+
+    let list = parse_gh_issue_list_json(raw).expect("parses gh issue list");
+    assert_eq!(list.len(), 2);
+    assert_eq!(list[0].number, 10);
+    assert_eq!(list[0].labels, vec!["enhancement".to_string()]);
+    assert_eq!(list[1].number, 11);
+    assert_eq!(list[1].body, "");
+    assert_eq!(list[1].assignees, vec!["carol".to_string()]);
+}
+
+#[test]
+fn test_parse_glab_issue_json_full_and_null_fields() {
+    let full = r#"{
+        "iid": 77,
+        "title": "Fix GitLab pipeline timeout",
+        "description": "Details about timeout",
+        "state": "opened",
+        "web_url": "https://gitlab.com/acme/repo/-/issues/77",
+        "labels": ["bug", "ci"],
+        "assignees": [{"username": "dave"}]
+    }"#;
+
+    let issue = parse_glab_issue_json(full).expect("parses full glab issue");
+    assert_eq!(issue.number, 77);
+    assert_eq!(issue.title, "Fix GitLab pipeline timeout");
+    assert_eq!(issue.body, "Details about timeout");
+    assert_eq!(issue.state, "OPEN");
+    assert_eq!(issue.url, "https://gitlab.com/acme/repo/-/issues/77");
+    assert_eq!(issue.labels, vec!["bug".to_string(), "ci".to_string()]);
+    assert_eq!(issue.assignees, vec!["dave".to_string()]);
+
+    let nullable = r#"{
+        "iid": 78,
+        "title": "Closed without description",
+        "description": null,
+        "state": "closed",
+        "web_url": "https://gitlab.com/acme/repo/-/issues/78",
+        "labels": null,
+        "assignees": null
+    }"#;
+
+    let issue2 = parse_glab_issue_json(nullable).expect("parses nullable glab issue");
+    assert_eq!(issue2.number, 78);
+    assert_eq!(issue2.body, "");
+    assert_eq!(issue2.state, "CLOSED");
+    assert!(issue2.labels.is_empty());
+    assert!(issue2.assignees.is_empty());
+}
+
+#[test]
+fn test_parse_glab_issue_list_json() {
+    assert!(parse_glab_issue_list_json("[]").unwrap().is_empty());
+
+    let raw = r#"[
+        {
+            "iid": 1,
+            "title": "First issue",
+            "description": null,
+            "state": "opened",
+            "web_url": "https://gitlab.com/acme/repo/-/issues/1",
+            "labels": ["feature"],
+            "assignees": [{"username": "eve"}]
+        },
+        {
+            "iid": 2,
+            "title": "Second issue",
+            "description": "Some body",
+            "state": "opened",
+            "web_url": "https://gitlab.com/acme/repo/-/issues/2",
+            "labels": ["kind/bug"],
+            "assignees": []
+        }
+    ]"#;
+
+    let list = parse_glab_issue_list_json(raw).expect("parses glab issue list");
+    assert_eq!(list.len(), 2);
+    assert_eq!(list[0].number, 1);
+    assert_eq!(list[0].state, "OPEN");
+    assert_eq!(list[0].assignees, vec!["eve".to_string()]);
+    assert_eq!(list[1].number, 2);
+    assert_eq!(list[1].body, "Some body");
+    assert_eq!(list[1].labels, vec!["kind/bug".to_string()]);
+}
+
+#[test]
+fn test_issue_provider_factory_and_filter_defaults() {
+    let _gh = issue_provider_for_forge(ForgeKind::GitHub);
+    let _glab = issue_provider_for_forge(ForgeKind::GitLab);
+    let filter = IssueListFilter::default();
+    assert!(!filter.mine);
+    assert!(filter.label.is_none());
+    assert_eq!(filter.limit, 30);
+}
+
+#[test]
+fn test_infer_branch_type_from_labels() {
+    assert_eq!(infer_branch_type_from_labels(&[]), BranchType::Feature);
+    assert_eq!(
+        infer_branch_type_from_labels(&["enhancement".to_string(), "ui".to_string()]),
+        BranchType::Feature
+    );
+
+    for bug_label in ["bug", "BUG", "defect", "fix", "type:bug", "kind/bug"] {
+        assert_eq!(
+            infer_branch_type_from_labels(&[bug_label.to_string()]),
+            BranchType::Bugfix,
+            "expected Bugfix for label {}",
+            bug_label
+        );
+    }
+
+    for hotfix_label in ["hotfix", "CRITICAL", "security", "urgent", "sev0", "sev1"] {
+        assert_eq!(
+            infer_branch_type_from_labels(&[hotfix_label.to_string()]),
+            BranchType::Hotfix,
+            "expected Hotfix for label {}",
+            hotfix_label
+        );
+    }
+
+    // Hotfix takes precedence over bugfix when both labels are present
+    assert_eq!(
+        infer_branch_type_from_labels(&["bug".to_string(), "security".to_string()]),
+        BranchType::Hotfix
+    );
+}
+
+#[test]
+fn test_slugify_issue_title_and_leaf_validation() {
+    let simple = slugify_issue_title(42, "Fix OAuth2 login crash!");
+    assert_eq!(simple, "42-fix-oauth2-login-crash");
+    assert!(validate_leaf_name(&simple).is_ok());
+
+    let punctuation = slugify_issue_title(7, "  [BUG] Handle_foo / bar -- baz???  ");
+    assert_eq!(punctuation, "7-bug-handle-foo-bar-baz");
+    assert!(validate_leaf_name(&punctuation).is_ok());
+
+    let non_ascii_only = slugify_issue_title(99, "!!! *** ???");
+    assert_eq!(non_ascii_only, "issue-99");
+    assert!(validate_leaf_name(&non_ascii_only).is_ok());
+
+    let unicode_only = slugify_issue_title(101, "日本語のタイトル");
+    assert_eq!(unicode_only, "issue-101");
+    assert!(validate_leaf_name(&unicode_only).is_ok());
+
+    let long_title = slugify_issue_title(
+        123,
+        "Implement comprehensive multi-tenant OAuth2 PKCE authentication pipeline with refresh token rotation",
+    );
+    assert!(long_title.starts_with("123-"));
+    assert!(long_title.len() <= 45, "slug too long: {}", long_title);
+    assert!(!long_title.ends_with('-'));
+    assert!(validate_leaf_name(&long_title).is_ok());
 }

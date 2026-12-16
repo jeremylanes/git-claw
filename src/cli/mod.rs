@@ -4,4 +4,4 @@ pub mod args;
 pub mod output;
 
 #[allow(unused_imports)]
-pub use args::{sanitize_args, Cli, Commands, PrAction, SpikeAction, WorktreeAction};
+pub use args::{sanitize_args, Cli, Commands, IssueAction, PrAction, SpikeAction, WorktreeAction};

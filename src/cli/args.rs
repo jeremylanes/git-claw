@@ -89,6 +89,12 @@ pub enum Commands {
         #[command(subcommand)]
         action: PrAction,
     },
+    /// Inspect forge issues and start issue-linked worktrees
+    #[command(alias = "issues", long_about = None)]
+    Issue {
+        #[command(subcommand)]
+        action: IssueAction,
+    },
     /// List all active worktree slots
     List {
         /// Output structured JSON summary to stdout
@@ -343,6 +349,84 @@ pub enum PrAction {
         /// Remote repository name (defaults to configured remote or origin)
         #[arg(long)]
         remote: Option<String>,
+    },
+}
+
+/// Subcommands for forge issue orchestration (`git claw issue`).
+///
+/// # Examples
+///
+/// ```
+/// use git_claw::cli::{Cli, Commands, IssueAction};
+///
+/// let cli = Cli::try_parse_from_args(["git-claw", "issue", "start", "42", "--cd"]).unwrap();
+/// assert!(matches!(
+///     cli.command,
+///     Some(Commands::Issue { action: IssueAction::Start { number: 42, cd: true, .. } })
+/// ));
+/// ```
+#[derive(Subcommand, Debug, Clone, PartialEq, Eq)]
+pub enum IssueAction {
+    /// List open issues from the configured forge (read-only)
+    #[command(long_about = None)]
+    List {
+        /// Show only issues assigned to the current user
+        #[arg(long)]
+        mine: bool,
+        /// Filter issues by label
+        #[arg(long, short = 'l')]
+        label: Option<String>,
+        /// Maximum number of issues to return
+        #[arg(long, default_value_t = 30)]
+        limit: u32,
+        /// Remote repository name (defaults to configured remote or origin)
+        #[arg(long)]
+        remote: Option<String>,
+        /// Output structured JSON summary to stdout
+        #[arg(long)]
+        json: bool,
+    },
+    /// View details of a single forge issue (or open in browser)
+    #[command(long_about = None)]
+    View {
+        /// Forge issue number
+        number: u64,
+        /// Remote repository name (defaults to configured remote or origin)
+        #[arg(long)]
+        remote: Option<String>,
+        /// Open the issue in the browser
+        #[arg(long)]
+        web: bool,
+        /// Output structured JSON summary to stdout
+        #[arg(long)]
+        json: bool,
+    },
+    /// Start an isolated worktree linked to a forge issue
+    #[command(long_about = None)]
+    Start {
+        /// Forge issue number
+        number: u64,
+        /// Override inferred branch type (feature, bugfix, hotfix)
+        #[arg(long = "type", short = 't', value_parser = ["feature", "bugfix", "hotfix"])]
+        branch_type: Option<String>,
+        /// Override derived kebab-case worktree slug
+        #[arg(long)]
+        name: Option<String>,
+        /// Skip shared cache directory symlinking
+        #[arg(long)]
+        isolated: bool,
+        /// Automatically navigate (cd) to the worktree directory after creation
+        #[arg(long)]
+        cd: bool,
+        /// Start a worktree even if the issue is already closed
+        #[arg(long)]
+        force: bool,
+        /// Remote repository name (defaults to configured remote or origin)
+        #[arg(long)]
+        remote: Option<String>,
+        /// Output structured JSON summary to stdout
+        #[arg(long)]
+        json: bool,
     },
 }
 

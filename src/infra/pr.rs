@@ -1069,3 +1069,432 @@ impl PrProvider for GlabProvider {
         Ok(())
     }
 }
+
+/// Normalized forge issue metadata returned by [`IssueProvider`].
+///
+/// # Examples
+///
+/// ```
+/// use git_claw::infra::pr::IssueInfo;
+///
+/// let issue = IssueInfo {
+///     number: 42,
+///     title: "Fix login crash".to_string(),
+///     body: "Stack trace attached".to_string(),
+///     state: "OPEN".to_string(),
+///     url: "https://github.com/acme/repo/issues/42".to_string(),
+///     labels: vec!["bug".to_string()],
+///     assignees: vec!["alice".to_string()],
+/// };
+/// assert_eq!(issue.number, 42);
+/// ```
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct IssueInfo {
+    pub number: u64,
+    pub title: String,
+    pub body: String,
+    pub state: String,
+    pub url: String,
+    pub labels: Vec<String>,
+    pub assignees: Vec<String>,
+}
+
+/// Filtering options for listing open forge issues via [`IssueProvider::list_issues`].
+///
+/// # Examples
+///
+/// ```
+/// use git_claw::infra::pr::IssueListFilter;
+///
+/// let filter = IssueListFilter {
+///     mine: true,
+///     label: Some("bug"),
+///     limit: 20,
+/// };
+/// assert!(filter.mine);
+/// assert_eq!(filter.limit, 20);
+/// ```
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct IssueListFilter<'a> {
+    pub mine: bool,
+    pub label: Option<&'a str>,
+    pub limit: u32,
+}
+
+impl Default for IssueListFilter<'_> {
+    fn default() -> Self {
+        Self {
+            mine: false,
+            label: None,
+            limit: 30,
+        }
+    }
+}
+
+/// Abstraction over forge issue backends (`gh`, `glab`, or mock providers in tests).
+///
+/// # Examples
+///
+/// ```
+/// use git_claw::infra::pr::{issue_provider_for_forge, ForgeKind};
+///
+/// let provider = issue_provider_for_forge(ForgeKind::GitHub);
+/// let _ = provider;
+/// ```
+pub trait IssueProvider {
+    /// Lists open issues matching `filter` for the repository at `repo_root`.
+    fn list_issues(
+        &self,
+        repo_root: &Path,
+        filter: &IssueListFilter<'_>,
+    ) -> Result<Vec<IssueInfo>, PrError>;
+
+    /// Fetches full details for issue `number`.
+    fn get_issue(&self, repo_root: &Path, number: u64) -> Result<IssueInfo, PrError>;
+
+    /// Opens issue `number` in the user's web browser.
+    fn open_issue(&self, repo_root: &Path, number: u64) -> Result<(), PrError>;
+}
+
+/// Constructs a boxed [`IssueProvider`] implementation for the specified [`ForgeKind`].
+///
+/// # Examples
+///
+/// ```
+/// use git_claw::infra::pr::{issue_provider_for_forge, ForgeKind};
+///
+/// let gh = issue_provider_for_forge(ForgeKind::GitHub);
+/// let glab = issue_provider_for_forge(ForgeKind::GitLab);
+/// let _ = (gh, glab);
+/// ```
+pub fn issue_provider_for_forge(forge: ForgeKind) -> Box<dyn IssueProvider> {
+    match forge {
+        ForgeKind::GitHub => Box::new(GhProvider),
+        ForgeKind::GitLab => Box::new(GlabProvider),
+    }
+}
+
+fn normalize_issue_state(raw: Option<&str>) -> String {
+    let trimmed = raw.unwrap_or("").trim();
+    match trimmed.to_ascii_lowercase().as_str() {
+        "opened" | "open" => "OPEN".to_string(),
+        "closed" => "CLOSED".to_string(),
+        "" => String::new(),
+        _ => trimmed.to_ascii_uppercase(),
+    }
+}
+
+#[derive(Debug, Deserialize)]
+struct GhLabelJson {
+    #[serde(default)]
+    name: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+struct GhAssigneeJson {
+    #[serde(default)]
+    login: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+struct GhIssueJson {
+    number: u64,
+    #[serde(default)]
+    title: Option<String>,
+    #[serde(default)]
+    body: Option<String>,
+    #[serde(default)]
+    state: Option<String>,
+    #[serde(default)]
+    url: Option<String>,
+    #[serde(default)]
+    labels: Option<Vec<GhLabelJson>>,
+    #[serde(default)]
+    assignees: Option<Vec<GhAssigneeJson>>,
+}
+
+fn gh_issue_to_info(parsed: GhIssueJson) -> IssueInfo {
+    let labels = parsed
+        .labels
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|l| l.name.filter(|s| !s.is_empty()))
+        .collect();
+    let assignees = parsed
+        .assignees
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|a| a.login.filter(|s| !s.is_empty()))
+        .collect();
+
+    IssueInfo {
+        number: parsed.number,
+        title: parsed.title.unwrap_or_default(),
+        body: parsed.body.unwrap_or_default(),
+        state: normalize_issue_state(parsed.state.as_deref()),
+        url: parsed.url.unwrap_or_default(),
+        labels,
+        assignees,
+    }
+}
+
+/// Parses JSON output from `gh issue view <num> --json ...` into a normalized [`IssueInfo`].
+///
+/// # Examples
+///
+/// ```
+/// use git_claw::infra::pr::parse_gh_issue_json;
+///
+/// let raw = r#"{"number": 42, "title": "Fix bug", "body": null, "state": "OPEN", "url": "https://github.com/acme/repo/issues/42", "labels": [{"name": "bug"}], "assignees": [{"login": "alice"}]}"#;
+/// let issue = parse_gh_issue_json(raw).unwrap();
+/// assert_eq!(issue.number, 42);
+/// assert_eq!(issue.labels, vec!["bug"]);
+/// ```
+pub fn parse_gh_issue_json(raw: &str) -> Result<IssueInfo, PrError> {
+    let parsed: GhIssueJson = serde_json::from_str(raw).map_err(|e| PrError::ParseError {
+        message: e.to_string(),
+    })?;
+    Ok(gh_issue_to_info(parsed))
+}
+
+/// Parses JSON array output from `gh issue list --json ...` into normalized [`IssueInfo`] records.
+///
+/// # Examples
+///
+/// ```
+/// use git_claw::infra::pr::parse_gh_issue_list_json;
+///
+/// let raw = r#"[{"number": 1, "title": "Demo", "body": "", "state": "OPEN", "url": "https://github.com/acme/repo/issues/1", "labels": [], "assignees": []}]"#;
+/// let issues = parse_gh_issue_list_json(raw).unwrap();
+/// assert_eq!(issues.len(), 1);
+/// assert_eq!(issues[0].number, 1);
+/// ```
+pub fn parse_gh_issue_list_json(raw: &str) -> Result<Vec<IssueInfo>, PrError> {
+    let items: Vec<GhIssueJson> = serde_json::from_str(raw).map_err(|e| PrError::ParseError {
+        message: e.to_string(),
+    })?;
+    Ok(items.into_iter().map(gh_issue_to_info).collect())
+}
+
+#[derive(Debug, Deserialize)]
+struct GlabAssigneeJson {
+    #[serde(default)]
+    username: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+struct GlabIssueJson {
+    iid: u64,
+    #[serde(default)]
+    title: Option<String>,
+    #[serde(default)]
+    description: Option<String>,
+    #[serde(default)]
+    state: Option<String>,
+    #[serde(default)]
+    web_url: Option<String>,
+    #[serde(default)]
+    labels: Option<Vec<String>>,
+    #[serde(default)]
+    assignees: Option<Vec<GlabAssigneeJson>>,
+    #[serde(default)]
+    assignee: Option<GlabAssigneeJson>,
+}
+
+fn glab_issue_to_info(parsed: GlabIssueJson) -> IssueInfo {
+    let labels = parsed
+        .labels
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|s| !s.is_empty())
+        .collect();
+
+    let mut assignees: Vec<String> = parsed
+        .assignees
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|a| a.username.filter(|s| !s.is_empty()))
+        .collect();
+    if assignees.is_empty() {
+        if let Some(username) = parsed
+            .assignee
+            .and_then(|a| a.username)
+            .filter(|s| !s.is_empty())
+        {
+            assignees.push(username);
+        }
+    }
+
+    IssueInfo {
+        number: parsed.iid,
+        title: parsed.title.unwrap_or_default(),
+        body: parsed.description.unwrap_or_default(),
+        state: normalize_issue_state(parsed.state.as_deref()),
+        url: parsed.web_url.unwrap_or_default(),
+        labels,
+        assignees,
+    }
+}
+
+/// Parses JSON output from `glab issue view <num> --output json` into a normalized [`IssueInfo`].
+///
+/// # Examples
+///
+/// ```
+/// use git_claw::infra::pr::parse_glab_issue_json;
+///
+/// let raw = r#"{"iid": 9, "title": "Fix CI", "description": null, "state": "opened", "web_url": "https://gitlab.com/acme/repo/-/issues/9", "labels": ["bug"], "assignees": [{"username": "bob"}]}"#;
+/// let issue = parse_glab_issue_json(raw).unwrap();
+/// assert_eq!(issue.number, 9);
+/// assert_eq!(issue.state, "OPEN");
+/// assert_eq!(issue.assignees, vec!["bob"]);
+/// ```
+pub fn parse_glab_issue_json(raw: &str) -> Result<IssueInfo, PrError> {
+    let parsed: GlabIssueJson = serde_json::from_str(raw).map_err(|e| PrError::ParseError {
+        message: e.to_string(),
+    })?;
+    Ok(glab_issue_to_info(parsed))
+}
+
+/// Parses JSON array output from `glab issue list --output json` into normalized [`IssueInfo`] records.
+///
+/// # Examples
+///
+/// ```
+/// use git_claw::infra::pr::parse_glab_issue_list_json;
+///
+/// let raw = r#"[{"iid": 3, "title": "Task", "description": "Body", "state": "opened", "web_url": "https://gitlab.com/acme/repo/-/issues/3", "labels": [], "assignees": []}]"#;
+/// let issues = parse_glab_issue_list_json(raw).unwrap();
+/// assert_eq!(issues.len(), 1);
+/// assert_eq!(issues[0].number, 3);
+/// ```
+pub fn parse_glab_issue_list_json(raw: &str) -> Result<Vec<IssueInfo>, PrError> {
+    let items: Vec<GlabIssueJson> = serde_json::from_str(raw).map_err(|e| PrError::ParseError {
+        message: e.to_string(),
+    })?;
+    Ok(items.into_iter().map(glab_issue_to_info).collect())
+}
+
+const GH_ISSUE_FIELDS: &str = "number,title,body,state,url,labels,assignees";
+
+impl IssueProvider for GhProvider {
+    fn list_issues(
+        &self,
+        repo_root: &Path,
+        filter: &IssueListFilter<'_>,
+    ) -> Result<Vec<IssueInfo>, PrError> {
+        let limit = if filter.limit == 0 { 30 } else { filter.limit };
+        let limit_str = limit.to_string();
+        let mut args: Vec<&str> = vec![
+            "issue",
+            "list",
+            "--state",
+            "open",
+            "--limit",
+            &limit_str,
+            "--json",
+            GH_ISSUE_FIELDS,
+        ];
+        if filter.mine {
+            args.push("--assignee");
+            args.push("@me");
+        }
+        if let Some(label) = filter.label {
+            args.push("--label");
+            args.push(label);
+        }
+
+        let output = run_cli("gh", GH_INSTALL_HINT, repo_root, &args)?;
+        if !output.status.success() {
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            return Err(classify_cli_error("gh", &args, &stderr));
+        }
+
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        parse_gh_issue_list_json(&stdout)
+    }
+
+    fn get_issue(&self, repo_root: &Path, number: u64) -> Result<IssueInfo, PrError> {
+        let num_str = number.to_string();
+        let args = ["issue", "view", &num_str, "--json", GH_ISSUE_FIELDS];
+        let output = run_cli("gh", GH_INSTALL_HINT, repo_root, &args)?;
+        if !output.status.success() {
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            return Err(classify_cli_error("gh", &args, &stderr));
+        }
+
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        parse_gh_issue_json(&stdout)
+    }
+
+    fn open_issue(&self, repo_root: &Path, number: u64) -> Result<(), PrError> {
+        let num_str = number.to_string();
+        let args = ["issue", "view", &num_str, "--web"];
+        let output = run_cli("gh", GH_INSTALL_HINT, repo_root, &args)?;
+        if !output.status.success() {
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            return Err(classify_cli_error("gh", &args, &stderr));
+        }
+        Ok(())
+    }
+}
+
+impl IssueProvider for GlabProvider {
+    fn list_issues(
+        &self,
+        repo_root: &Path,
+        filter: &IssueListFilter<'_>,
+    ) -> Result<Vec<IssueInfo>, PrError> {
+        let limit = if filter.limit == 0 { 30 } else { filter.limit };
+        let limit_str = limit.to_string();
+        let mut args: Vec<&str> = vec![
+            "issue",
+            "list",
+            "--per-page",
+            &limit_str,
+            "--output",
+            "json",
+        ];
+        if filter.mine {
+            args.push("--assignee");
+            args.push("@me");
+        }
+        if let Some(label) = filter.label {
+            args.push("--label");
+            args.push(label);
+        }
+
+        let output = run_cli("glab", GLAB_INSTALL_HINT, repo_root, &args)?;
+        if !output.status.success() {
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            return Err(classify_cli_error("glab", &args, &stderr));
+        }
+
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        parse_glab_issue_list_json(&stdout)
+    }
+
+    fn get_issue(&self, repo_root: &Path, number: u64) -> Result<IssueInfo, PrError> {
+        let num_str = number.to_string();
+        let args = ["issue", "view", &num_str, "--output", "json"];
+        let output = run_cli("glab", GLAB_INSTALL_HINT, repo_root, &args)?;
+        if !output.status.success() {
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            return Err(classify_cli_error("glab", &args, &stderr));
+        }
+
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        parse_glab_issue_json(&stdout)
+    }
+
+    fn open_issue(&self, repo_root: &Path, number: u64) -> Result<(), PrError> {
+        let num_str = number.to_string();
+        let args = ["issue", "view", &num_str, "--web"];
+        let output = run_cli("glab", GLAB_INSTALL_HINT, repo_root, &args)?;
+        if !output.status.success() {
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            return Err(classify_cli_error("glab", &args, &stderr));
+        }
+        Ok(())
+    }
+}

@@ -179,6 +179,8 @@ pub fn start_worktree_summary(
         branch: branch_name.clone(),
         path: worktree_path.to_string_lossy().to_string(),
         allocated_at: now.to_string(),
+        issue_number: None,
+        issue_title: None,
     });
     registry.save_atomic(&registry_path)?;
 

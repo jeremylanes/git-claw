@@ -239,3 +239,47 @@ fn test_cli_cd_no_args_outside_worktree() {
     let stdout = String::from_utf8(assert.get_output().stdout.clone()).expect("utf8");
     assert_eq!(stdout.trim(), canonical_root.to_string_lossy().trim());
 }
+
+#[test]
+fn test_cd_and_open_resolve_by_issue_number_and_branch() {
+    use git_claw::infra::git::resolve_git_common_dir;
+    use git_claw::infra::registry::SlotRegistry;
+
+    let (repo_dir, wt_parent) = setup_repo();
+    let repo_path = repo_dir.path();
+
+    let slot_id = start_worktree(StartOptions {
+        branch_type: BranchType::Bugfix,
+        name: "42-fix-login",
+        isolated: false,
+        repo_root: Some(repo_path),
+    })
+    .expect("start 42-fix-login");
+
+    // Link slot to issue #42 in slots.json
+    let common_dir = resolve_git_common_dir(Some(repo_path)).expect("common dir");
+    let registry_path = common_dir.join("claw/slots.json");
+    let mut registry = SlotRegistry::load_or_empty(&registry_path).expect("load registry");
+    let slot = registry.find_by_id_mut(slot_id).expect("find slot");
+    slot.issue_number = Some(42);
+    slot.issue_title = Some("Fix login".to_string());
+    registry.save_atomic(&registry_path).expect("save registry");
+
+    let expected_path = wt_parent.path().join("42-fix-login");
+
+    for lookup in ["42", "#42", "bugfix/42-fix-login"] {
+        let resolved = cd_worktree(CdOptions {
+            name: Some(lookup),
+            repo_root: Some(repo_path),
+        })
+        .unwrap_or_else(|e| panic!("cd '{}' failed: {}", lookup, e));
+        assert_eq!(resolved, expected_path);
+
+        let opened = open_worktree(OpenOptions {
+            name: Some(lookup),
+            editor: Some("true"),
+            repo_root: Some(repo_path),
+        });
+        assert!(opened.is_ok(), "open '{}' failed", lookup);
+    }
+}

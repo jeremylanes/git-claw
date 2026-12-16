@@ -1,6 +1,6 @@
 ---
 name: git-claw
-description: Orchestrate isolated Git worktrees, deterministic slots and ports, Docker Compose overrides, per-slot test databases, and Pull Request / Merge Request lifecycles with git-claw in --json mode. Use whenever developing features, bugfixes, hotfixes, spikes, or PR workflows in a repository managed by git-claw.
+description: Orchestrate isolated Git worktrees, deterministic slots and ports, Docker Compose overrides, per-slot test databases, and Issue-to-Worktree-to-PR lifecycles with git-claw in --json mode. Use whenever developing features, bugfixes, hotfixes, spikes, issues, or PR workflows in a repository managed by git-claw.
 ---
 
 # git-claw Agent Playbook
@@ -10,7 +10,7 @@ Use `git-claw` to isolate every branch in its own physical worktree directory wi
 ## Core Rules
 
 1. **Never use `git checkout` or `git switch`** in the primary repository for feature, bugfix, hotfix, or spike work.
-2. **Always pass `--json`** on lifecycle and inspection commands (`list`, `start`, `publish`, `pr create`, `pr status`, `pr sync`, `pr merge`, `finish`, `spike drop`, `init --yes`) so stdout is machine-parseable.
+2. **Always pass `--json`** on lifecycle and inspection commands (`list`, `start`, `issue list`, `issue view`, `issue start`, `publish`, `pr create`, `pr status`, `pr sync`, `pr merge`, `finish`, `spike drop`, `init --yes`) so stdout is machine-parseable.
 3. **Never edit the primary repository `.env`** or manually assign ports; read the worktree's generated `.env.worktree` and JSON output.
 4. **Always clean up** completed work with `git claw finish <name> --json` (local merge), `git claw pr sync [<name>|--all] --json` / `git claw pr merge <name> --json` (PR workflow), or discard throwaway spikes with `git claw spike drop <name> --json`.
 
@@ -69,6 +69,72 @@ Returns:
 - Perform all edits inside `path`.
 - Use `ports` and `test_database` (`TEST_DATABASE_NAME` / `CLAW_TEST_DB` in `.env.worktree`) for servers and test suites.
 - Pass `--isolated` if shared cache symlinks (`.venv`, `node_modules`, `target`) must be skipped.
+- Note: `git claw list --json` also includes an optional `"issue_number"` field on worktrees linked to a forge issue, and `git claw cd 42` / `git claw open #42` resolve issue-linked worktrees directly.
+
+### 3b. Issue-to-Worktree Pipeline (`git claw issue` / `issues`)
+
+List open GitHub (`gh`) or GitLab (`glab`) issues (read-only):
+```bash
+git claw issue list --mine --label bug --limit 20 --json
+```
+
+Returns:
+```json
+{
+  "issues": [
+    {
+      "number": 42,
+      "title": "Fix OAuth2 login crash",
+      "state": "OPEN",
+      "labels": ["bug"],
+      "assignees": ["alice"],
+      "url": "https://github.com/acme/repo/issues/42"
+    }
+  ]
+}
+```
+
+Inspect a single issue (add `--web` to open in browser):
+```bash
+git claw issue view 42 --json
+```
+
+Returns:
+```json
+{
+  "number": 42,
+  "title": "Fix OAuth2 login crash",
+  "state": "OPEN",
+  "labels": ["bug"],
+  "assignees": ["alice"],
+  "url": "https://github.com/acme/repo/issues/42",
+  "body": "Steps to reproduce..."
+}
+```
+
+Start an isolated worktree directly from an issue (infers `hotfix` / `bugfix` / `feature` from labels, derives `<number>-<slug>`, rejects closed or already-active issues unless `--force`, and persists `issue_number`/`issue_title` on the slot):
+```bash
+git claw issue start 42 [--type feature|bugfix|hotfix] [--name <slug>] [--isolated] [--force] --json
+```
+
+Returns:
+```json
+{
+  "slot_id": 1,
+  "name": "42-fix-oauth2-login-crash",
+  "branch": "bugfix/42-fix-oauth2-login-crash",
+  "path": "/path/to/worktree",
+  "ports": { "PORT_WEB": 8001 },
+  "test_database": "test_<repo>_slot_1",
+  "issue_number": 42,
+  "issue_title": "Fix OAuth2 login crash",
+  "issue_url": "https://github.com/acme/repo/issues/42",
+  "issue_labels": ["bug"],
+  "issue_body": "Steps to reproduce..."
+}
+```
+
+When you later run `git claw pr create <name> --json` on an issue-linked worktree, `git-claw` automatically defaults `--title` to `issue_title` (if omitted) and appends `Closes #<issue_number>` to `--body` without duplicating any existing closing keyword (`Closes`/`Fixes`/`Resolves #<id>`).
 
 ### 4. Run Commands With Worktree Environment Injected
 

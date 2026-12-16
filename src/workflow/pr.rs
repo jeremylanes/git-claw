@@ -237,6 +237,86 @@ fn resolve_target_slot<'a>(
     }
 }
 
+fn contains_issue_closing_reference(body: &str, issue_number: u64) -> bool {
+    const KEYWORDS: &[&str] = &[
+        "closes", "closed", "close", "fixes", "fixed", "fix", "resolves", "resolved", "resolve",
+    ];
+    let lower = body.to_ascii_lowercase();
+    let target = format!("#{}", issue_number);
+    let bytes = lower.as_bytes();
+
+    for keyword in KEYWORDS {
+        let mut search_start = 0;
+        while let Some(rel_idx) = lower[search_start..].find(keyword) {
+            let start = search_start + rel_idx;
+            let end = start + keyword.len();
+            search_start = end;
+
+            if start > 0 {
+                let prev = bytes[start - 1];
+                if prev.is_ascii_alphanumeric() || prev == b'_' {
+                    continue;
+                }
+            }
+
+            let rest = &lower[end..];
+            let after_colon = rest.strip_prefix(':').unwrap_or(rest);
+            let ws_trimmed = after_colon.trim_start_matches([' ', '\t']);
+            if ws_trimmed.len() == after_colon.len() {
+                continue;
+            }
+
+            if let Some(after_target) = ws_trimmed.strip_prefix(&target) {
+                let next_is_digit = after_target
+                    .as_bytes()
+                    .first()
+                    .map(|b| b.is_ascii_digit())
+                    .unwrap_or(false);
+                if !next_is_digit {
+                    return true;
+                }
+            }
+        }
+    }
+
+    false
+}
+
+/// Ensures a PR body contains a forge closing reference (`Closes #<issue_number>`).
+///
+/// Returns the original body unchanged if it already includes a closing keyword
+/// (`close`/`closes`/`closed`, `fix`/`fixes`/`fixed`, `resolve`/`resolves`/`resolved`,
+/// case-insensitive) targeting `#<issue_number>`. Otherwise appends `\n\nCloses #<issue_number>`
+/// to a non-empty body or returns `Closes #<issue_number>` when the body is absent/blank.
+///
+/// # Examples
+///
+/// ```
+/// use git_claw::workflow::pr::ensure_issue_closing_reference;
+///
+/// assert_eq!(ensure_issue_closing_reference(None, 42), "Closes #42");
+/// assert_eq!(
+///     ensure_issue_closing_reference(Some("Add OAuth"), 42),
+///     "Add OAuth\n\nCloses #42"
+/// );
+/// assert_eq!(
+///     ensure_issue_closing_reference(Some("Fixes #42"), 42),
+///     "Fixes #42"
+/// );
+/// ```
+pub fn ensure_issue_closing_reference(body: Option<&str>, issue_number: u64) -> String {
+    match body {
+        Some(raw) if !raw.trim().is_empty() => {
+            if contains_issue_closing_reference(raw, issue_number) {
+                raw.to_string()
+            } else {
+                format!("{}\n\nCloses #{}", raw.trim_end(), issue_number)
+            }
+        }
+        _ => format!("Closes #{}", issue_number),
+    }
+}
+
 /// Creates (or reuses an existing open/draft) Pull Request using the injected `provider`.
 ///
 /// Rejects `spike/` worktrees, enforces `[hooks].pre_pr` unless `options.force` is true,
@@ -327,12 +407,24 @@ pub fn pr_create_with_provider(
         }
     }
 
+    let effective_body: Option<String> = match slot.issue_number {
+        Some(issue_num) => Some(ensure_issue_closing_reference(options.body, issue_num)),
+        None => options.body.map(|b| b.to_string()),
+    };
+    let effective_title: Option<&str> = options.title.or_else(|| {
+        if slot.issue_number.is_some() {
+            slot.issue_title.as_deref().filter(|t| !t.trim().is_empty())
+        } else {
+            None
+        }
+    });
+
     let info = provider.create_pr(&CreatePrRequest {
         repo_root: &worktree_path,
         branch: &slot.branch,
         base,
-        title: options.title,
-        body: options.body,
+        title: effective_title,
+        body: effective_body.as_deref(),
         draft: options.draft,
     })?;
 

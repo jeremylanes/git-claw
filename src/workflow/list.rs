@@ -51,6 +51,7 @@ fn collect_worktree_entries(
                 path: slot.path.clone(),
                 ports: ports_map,
                 status,
+                issue_number: slot.issue_number,
             },
             commit_str,
         ));

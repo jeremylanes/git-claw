@@ -1,7 +1,7 @@
 //! git-claw CLI entrypoint.
 
 use clap::CommandFactory;
-use git_claw::cli::{self, Cli, Commands, PrAction, SpikeAction, WorktreeAction};
+use git_claw::cli::{self, Cli, Commands, IssueAction, PrAction, SpikeAction, WorktreeAction};
 use git_claw::core::branch::BranchType;
 use git_claw::infra::pr::MergeStrategy;
 use git_claw::workflow::{self, StartOptions, WorkflowError};
@@ -181,6 +181,78 @@ fn handle_pr_action(action: PrAction) {
     }
 }
 
+fn handle_issue_action(action: IssueAction) {
+    match action {
+        IssueAction::List {
+            mine,
+            label,
+            limit,
+            remote,
+            json,
+        } => {
+            let result = workflow::issue_list(
+                workflow::IssueListOptions {
+                    mine,
+                    label: label.as_deref(),
+                    limit,
+                    remote: remote.as_deref(),
+                    repo_root: None,
+                },
+                json,
+            );
+            emit_summary(result, json);
+        }
+        IssueAction::View {
+            number,
+            remote,
+            web,
+            json,
+        } => {
+            let result = workflow::issue_view(
+                workflow::IssueViewOptions {
+                    number,
+                    remote: remote.as_deref(),
+                    web,
+                    repo_root: None,
+                },
+                json,
+            );
+            emit_summary(result, json);
+        }
+        IssueAction::Start {
+            number,
+            branch_type,
+            name,
+            isolated,
+            cd: _,
+            force,
+            remote,
+            json,
+        } => {
+            let parsed_type = match branch_type {
+                Some(raw) => match raw.parse::<BranchType>() {
+                    Ok(bt) => Some(bt),
+                    Err(err) => exit_on_error(err.into()),
+                },
+                None => None,
+            };
+            let result = workflow::issue_start(
+                workflow::IssueStartOptions {
+                    number,
+                    branch_type: parsed_type,
+                    name: name.as_deref(),
+                    isolated,
+                    force,
+                    remote: remote.as_deref(),
+                    repo_root: None,
+                },
+                json,
+            );
+            emit_summary(result, json);
+        }
+    }
+}
+
 fn main() {
     let cli = Cli::parse_from_env();
 
@@ -211,6 +283,7 @@ fn main() {
         }
         Some(Commands::Publish { name, remote, json }) => handle_publish(None, name, remote, json),
         Some(Commands::Pr { action }) => handle_pr_action(action),
+        Some(Commands::Issue { action }) => handle_issue_action(action),
         Some(Commands::Finish {
             name,
             force,

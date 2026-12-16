@@ -30,10 +30,12 @@ pub use hook::{
 };
 pub use lock::SlotLock;
 pub use pr::{
-    detect_forge_kind, parse_gh_pr_list_json, parse_gh_pr_view_json, parse_glab_mr_list_json,
-    parse_glab_mr_view_json, provider_for_forge, ChecksState, CreatePrRequest, ForgeKind,
-    GhProvider, GlabProvider, MergePrRequest, MergeStrategy, MergeableState, PrInfo, PrProvider,
-    PrState, PrStatus, ReviewDecision,
+    detect_forge_kind, issue_provider_for_forge, parse_gh_issue_json, parse_gh_issue_list_json,
+    parse_gh_pr_list_json, parse_gh_pr_view_json, parse_glab_issue_json,
+    parse_glab_issue_list_json, parse_glab_mr_list_json, parse_glab_mr_view_json,
+    provider_for_forge, ChecksState, CreatePrRequest, ForgeKind, GhProvider, GlabProvider,
+    IssueInfo, IssueListFilter, IssueProvider, MergePrRequest, MergeStrategy, MergeableState,
+    PrInfo, PrProvider, PrState, PrStatus, ReviewDecision,
 };
 pub use registry::{SlotRecord, SlotRegistry};
 pub use runtime::{ensure_python_runtime_shim, resolve_runtime_python_dir};

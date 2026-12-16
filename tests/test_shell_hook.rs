@@ -865,3 +865,182 @@ echo "AFTER_SYNC: " (pwd)
         stdout
     );
 }
+
+#[test]
+fn test_generate_shell_hook_issue_start_content() {
+    let bash = generate_shell_hook("bash");
+    assert!(bash.contains("[ \"$1\" = \"issue\" ]"));
+    assert!(bash.contains("[ \"$1\" = \"issues\" ]"));
+
+    let fish = generate_shell_hook("fish");
+    assert!(fish.contains("contains -- \"$argv[1]\" issue issues"));
+}
+
+fn setup_repo_for_issue_shell_hook() -> (
+    tempfile::TempDir,
+    tempfile::TempDir,
+    tempfile::TempDir,
+    tempfile::TempDir,
+) {
+    let (remote_dir, repo_dir, wt_parent, fake_bin) = setup_repo_for_pr_shell_hook();
+
+    let mock_gh = fake_bin.path().join("gh");
+    let script = r#"#!/bin/sh
+if [ "$1" = "issue" ] && [ "$2" = "view" ]; then
+    num="$3"
+    if [ "$num" = "42" ]; then
+        printf '{"number":42,"title":"Fix login crash","body":"Details","state":"OPEN","url":"https://github.com/acme/demo/issues/42","labels":[{"name":"bug"}],"assignees":[]}\n'
+        exit 0
+    elif [ "$num" = "43" ]; then
+        printf '{"number":43,"title":"Add feature flag","body":"Body","state":"OPEN","url":"https://github.com/acme/demo/issues/43","labels":[{"name":"enhancement"}],"assignees":[]}\n'
+        exit 0
+    elif [ "$num" = "44" ]; then
+        printf '{"number":44,"title":"No cd issue","body":"","state":"OPEN","url":"https://github.com/acme/demo/issues/44","labels":[],"assignees":[]}\n'
+        exit 0
+    fi
+fi
+echo "issue not found" >&2
+exit 1
+"#;
+    fs::write(&mock_gh, script).expect("write mock gh for issue");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&mock_gh, fs::Permissions::from_mode(0o755)).expect("chmod mock gh");
+    }
+
+    (remote_dir, repo_dir, wt_parent, fake_bin)
+}
+
+#[test]
+fn test_shell_hook_issue_start_auto_cd_in_bash() {
+    let (_remote_dir, repo_dir, wt_parent, fake_bin) = setup_repo_for_issue_shell_hook();
+    let repo_path = repo_dir.path();
+    let canonical_root = repo_path.canonicalize().expect("canonicalize");
+
+    let bin_path = assert_cmd::cargo::cargo_bin("git-claw");
+    let bin_dir = bin_path.parent().expect("bin dir");
+
+    let hook_script = generate_shell_hook("bash");
+    let test_script = format!(
+        r#"
+export PATH="{}:{}:$PATH"
+{}
+
+cd "{}"
+git claw issue start 44
+echo "AFTER_NO_CD: $(pwd)"
+
+git claw issue start --type bugfix 42 --cd
+echo "AFTER_42_CD: $(pwd)"
+
+cd "{}"
+tmp_json="{}/issue43.json"
+git claw issues start --type=feature --name custom-issue 43 --cd --json > "$tmp_json"
+echo "AFTER_43_CD: $(pwd)"
+echo "JSON_OUT: $(cat "$tmp_json")"
+"#,
+        fake_bin.path().display(),
+        bin_dir.display(),
+        hook_script,
+        repo_path.display(),
+        repo_path.display(),
+        fake_bin.path().display()
+    );
+
+    let output = StdCommand::new("bash")
+        .args(["-c", &test_script])
+        .output()
+        .expect("run bash");
+
+    assert!(
+        output.status.success(),
+        "bash failed: stdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let wt42 = wt_parent.path().join("42-fix-login-crash");
+    let wt42_canon = wt42.canonicalize().unwrap_or_else(|_| wt42.clone());
+    let wt43 = wt_parent.path().join("custom-issue");
+    let wt43_canon = wt43.canonicalize().unwrap_or_else(|_| wt43.clone());
+
+    assert!(
+        stdout.contains(&format!("AFTER_NO_CD: {}", canonical_root.display()))
+            || stdout.contains(&format!("AFTER_NO_CD: {}", repo_path.display())),
+        "expected no --cd to stay in repo root, got:\n{}",
+        stdout
+    );
+    assert!(
+        stdout.contains(&format!("AFTER_42_CD: {}", wt42.display()))
+            || stdout.contains(&format!("AFTER_42_CD: {}", wt42_canon.display())),
+        "expected issue start --type bugfix 42 --cd to enter {}, got:\n{}",
+        wt42.display(),
+        stdout
+    );
+    assert!(
+        stdout.contains(&format!("AFTER_43_CD: {}", wt43.display()))
+            || stdout.contains(&format!("AFTER_43_CD: {}", wt43_canon.display())),
+        "expected issues start --name custom-issue 43 --cd to enter {}, got:\n{}",
+        wt43.display(),
+        stdout
+    );
+    assert!(
+        stdout.contains("\"issue_number\": 43"),
+        "expected valid JSON output for issue 43, got:\n{}",
+        stdout
+    );
+}
+
+#[test]
+fn test_shell_hook_issue_start_auto_cd_in_fish() {
+    if StdCommand::new("fish").arg("--version").output().is_err() {
+        return;
+    }
+
+    let (_remote_dir, repo_dir, wt_parent, fake_bin) = setup_repo_for_issue_shell_hook();
+    let repo_path = repo_dir.path();
+
+    let bin_path = assert_cmd::cargo::cargo_bin("git-claw");
+    let bin_dir = bin_path.parent().expect("bin dir");
+
+    let hook_script = generate_shell_hook("fish");
+    let test_script = format!(
+        r#"
+set -gx PATH "{}" "{}" $PATH
+{}
+
+cd "{}"
+git claw issue start --type bugfix 42 --cd
+echo "AFTER_42_CD: " (pwd)
+"#,
+        fake_bin.path().display(),
+        bin_dir.display(),
+        hook_script,
+        repo_path.display()
+    );
+
+    let output = StdCommand::new("fish")
+        .args(["-c", &test_script])
+        .output()
+        .expect("run fish");
+
+    assert!(
+        output.status.success(),
+        "fish failed: stdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let wt42 = wt_parent.path().join("42-fix-login-crash");
+    let wt42_canon = wt42.canonicalize().unwrap_or_else(|_| wt42.clone());
+    assert!(
+        stdout.contains(&format!("AFTER_42_CD:  {}", wt42.display()))
+            || stdout.contains(&format!("AFTER_42_CD:  {}", wt42_canon.display())),
+        "expected fish issue start --type bugfix 42 --cd to enter {}, got:\n{}",
+        wt42.display(),
+        stdout
+    );
+}

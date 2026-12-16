@@ -8,7 +8,9 @@ pub mod port;
 pub mod semver;
 pub mod slot;
 
-pub use branch::{validate_leaf_name, BranchType};
+pub use branch::{
+    infer_branch_type_from_labels, slugify_issue_title, validate_leaf_name, BranchType,
+};
 pub use config::{
     default_worktree_root, expand_home, CacheConfig, CacheStrategy, Config, DockerConfig,
     FilesConfig, HooksConfig, ProjectConfig,

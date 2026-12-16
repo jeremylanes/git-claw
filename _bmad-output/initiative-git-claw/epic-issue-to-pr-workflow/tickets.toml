@@ -1,0 +1,35 @@
+# tickets.toml — epic-issue-to-pr-workflow child stories
+# Managed by BMad Method. Order below is build order.
+
+[[entry]]
+id = 1
+type = "story"
+title = "Forge Issue primitives, slug/type inference, and SlotRecord issue metadata"
+description = "Extend infra/pr.rs with IssueInfo, IssueListFilter, IssueProvider methods on GhProvider/GlabProvider, pure JSON parsers, infer_branch_type_from_labels, slugify_issue_title, and backward-compatible issue_number/issue_title fields on SlotRecord."
+verify = "Unit and integration tests verify gh/glab issue JSON parsing, label-to-branch-type inference, kebab-case slugification, and backward-compatible SlotRegistry loading."
+covers = ["FR-13"]
+after = []
+hitl = false
+risk = "low"
+
+[[entry]]
+id = 2
+type = "story"
+title = "Issue workflows (list, view, start) and automatic Closes #id in pr create"
+description = "Implement workflow/issue.rs (list, view, start with mockable provider, idempotent/safe start, --json), update nav.rs to resolve issue numbers, and wire automatic Closes #<number> + default issue title into workflow/pr.rs pr create."
+verify = "Integration tests verify issue list/view/start, label-based bugfix/hotfix/feature creation, SlotRecord metadata persistence, cd/open by issue number, and automatic Closes #<id> injection (without duplication) in pr create."
+covers = ["FR-3", "FR-13", "FR-15"]
+after = [1]
+hitl = false
+risk = "medium"
+
+[[entry]]
+id = 3
+type = "story"
+title = "CLI wiring, shell-hook issue start --cd support, and docs sync"
+description = "Wire Commands::Issue (alias issues) and IssueAction (List, View, Start) into cli/args.rs and main.rs, update shell-hook (bash/zsh/fish) for issue start --cd, and sync CHEATSHEET.md, docs/index.html, skills/git-claw/SKILL.md, and README.md."
+verify = "CLI parsing/help tests, live bash/fish shell-hook tests for issue start --cd, cargo fmt/clippy/test, and doc/emoji checks all pass."
+covers = ["FR-8", "FR-15"]
+after = [2]
+hitl = false
+risk = "low"

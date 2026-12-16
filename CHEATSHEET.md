@@ -10,6 +10,7 @@
 - [Setup & Installation](#setup--installation)
 - [Getting Started](#getting-started)
 - [Features](#features)
+- [Issues (Issue-to-Worktree-to-PR)](#issues-issue-to-worktree-to-pr)
 - [Pull Requests & Merge Requests](#pull-requests--merge-requests)
 - [Bugfixes & Hotfixes](#bugfixes--hotfixes)
 - [Spikes (Disposable POCs)](#spikes-disposable-pocs)
@@ -54,7 +55,7 @@ Unlike traditional Git workflows that swap branches in-place inside one director
 
 ### Shell Integration (`shell-hook`)
 
-Enable auto-cd navigation (`--cd` on `start`, automatic return to `main` on `finish`, `spike drop`, `pr sync`, and `pr merge` including aliases `pull-request` / `mr`, plus `claw cd`) and automatic `.env.worktree` activation (exporting slot ports, `CLAW_DEFAULT_PORT`, and `CLAW_PYTHONPATH` on directory entry, and restoring on exit — including zero-config Django `runserver` port adaptation):
+Enable auto-cd navigation (`--cd` on `start` including `issue start` / `issues start`, automatic return to `main` on `finish`, `spike drop`, `pr sync`, and `pr merge` including aliases `pull-request` / `mr`, plus `claw cd` by name, branch, or issue number `42` / `#42`) and automatic `.env.worktree` activation (exporting slot ports, `CLAW_DEFAULT_PORT`, and `CLAW_PYTHONPATH` on directory entry, and restoring on exit — including zero-config Django `runserver` port adaptation):
 
 | Shell | Setup Command |
 |---|---|
@@ -139,13 +140,28 @@ git claw feature start my-first-feature
 
 ---
 
+## Issues (Issue-to-Worktree-to-PR)
+
+Connects GitHub (`gh`) and GitLab (`glab`) issues directly into isolated `git-claw` worktrees and Pull Requests. Alias: `git claw issues`.
+
+| Action | Description | Command |
+|---|---|---|
+| **List open issues** | Read-only list of open issues with optional assignee, label, and limit filters | `git claw issue list [--mine] [-l\|--label bug] [--limit 30] [--remote <r>] [--json]` |
+| **View issue details** | Displays title, state, labels, assignees, URL, and body (or opens in browser with `--web`) | `git claw issue view <number> [--web] [--remote <r>] [--json]` |
+| **Start issue worktree** | Infers branch type from labels (`hotfix`/`critical`/`security`/`urgent`/`sev0`/`sev1` -> `hotfix`, `bug`/`defect`/`fix`/`type:bug`/`kind/bug` -> `bugfix`, else `feature`), derives `<num>-<slug>`, persists `issue_number`/`issue_title` on the slot, and rejects closed or duplicate active issues unless `--force` | `git claw issue start <number> [-t\|--type feature\|bugfix\|hotfix] [--name <slug>] [--isolated] [--cd] [--force] [--remote <r>] [--json]` |
+| **Navigate by issue ID** | `cd` and `open` resolve active worktrees by issue number (`42` or `#42`) as well as worktree name or branch | `git claw cd 42` / `git claw open #42` |
+
+When creating a Pull Request from an issue-linked worktree, `git claw pr create` automatically defaults the PR title to `issue_title` (when `--title` is omitted) and appends `Closes #<number>` to the PR body unless a closing keyword (`closes`, `fixes`, `resolves`) for that issue is already present.
+
+---
+
 ## Pull Requests & Merge Requests
 
 Delegates to authenticated `gh` (GitHub) or `glab` (GitLab) CLIs auto-detected from remote URL or set via `[project].pr_provider = "github" | "gitlab"`. Aliases: `git claw pull-request`, `git claw mr`.
 
 | Action | Description | Command |
 |---|---|---|
-| **Create PR (idempotent)** | Runs `[hooks].pre_pr`, auto-pushes branch, creates or reuses open PR | `git claw pr create [--draft] [-t "Title"] [-b "Body"] [--base main] [--web]` |
+| **Create PR (idempotent)** | Runs `[hooks].pre_pr`, auto-pushes branch, creates or reuses open PR (auto-links `Closes #<id>` and defaults title on issue-linked worktrees) | `git claw pr create [--draft] [-t "Title"] [-b "Body"] [--base main] [--web]` |
 | **Inspect PR status** | Read-only PR state, review decision, CI checks, mergeability, and URL | `git claw pr status` / `git claw pr status --all` |
 | **Sync merged PR** | Verifies clean tree and HEAD SHA, removes worktree/branch, frees slot, runs `post_finish`, pulls `main --ff-only` | `git claw pr sync` / `git claw pr sync --all [-k\|--keep-remote] [--force]` |
 | **Merge PR & cleanup** | Merges on forge and chains into full teardown and `main` pull | `git claw pr merge [--squash\|--rebase\|--merge] [-k\|--keep-remote] [--force]` |
@@ -238,6 +254,9 @@ Synchronizes `Cargo.toml` (`Cargo.lock` via `cargo check`) and `pyproject.toml` 
 | `git claw init [-y] [--json]` | Initialize or update `.git-claw.toml` |
 | `git claw list [--json]` | Display active worktrees, slots, and ports |
 | `git claw feature\|bugfix\|hotfix start <name> [--isolated] [--cd] [--json]` | Create typed isolated worktree |
+| `git claw issue list [--mine] [-l\|--label <l>] [--limit <n>] [--remote <r>] [--json]` | List open forge issues (read-only; alias: `issues`) |
+| `git claw issue view <number> [--web] [--remote <r>] [--json]` | Inspect forge issue details or open in browser |
+| `git claw issue start <number> [-t\|--type feature\|bugfix\|hotfix] [--name <slug>] [--isolated] [--cd] [--force] [--remote <r>] [--json]` | Start an isolated issue-linked worktree with inferred type and slug |
 | `git claw spike start <name> [--isolated] [--cd] [--json]` | Create disposable experiment worktree |
 | `git claw spike drop <name> [--json]` | Discard spike worktree and branch without merging |
 | `git claw publish [<name>] [--remote <r>] [--json]` | Push worktree branch to remote with upstream tracking |
@@ -247,9 +266,9 @@ Synchronizes `Cargo.toml` (`Cargo.lock` via `cargo check`) and `pyproject.toml` 
 | `git claw pr merge [<name>] [--squash\|--rebase\|--merge] [--remote <r>] [-k\|--keep-remote] [--force] [--json]` | Merge PR on forge and clean up worktree atomically |
 | `git claw pr open [<name>] [--remote <r>]` | Open PR/MR in web browser |
 | `git claw finish [<name>] [--force] [-k\|--keep-remote] [--json]` | Run hooks, merge into `main`, delete branch, and cleanup |
-| `git claw open [<name>]` | Open worktree directory in configured editor |
+| `git claw open [<name>]` | Open worktree directory in configured editor (accepts name, branch, or `#<issue>`) |
 | `git claw run [<name>] <cmd...>` | Execute command inside worktree with `.env.worktree` |
-| `git claw cd [<name>]` | Output worktree path for shell navigation |
+| `git claw cd [<name>]` | Output worktree path for shell navigation (accepts name, branch, or `#<issue>`) |
 | `git claw tag [<version>]` | Commitizen auto bump or explicit release tag |
 | `git claw shell-hook [bash\|zsh\|fish]` | Emit shell auto-cd integration script |
 | `git claw completion <shell>` | Output shell completion script |

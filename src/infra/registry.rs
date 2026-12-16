@@ -9,6 +9,24 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 /// Single allocated slot record.
+///
+/// # Examples
+///
+/// ```
+/// use git_claw::infra::registry::SlotRecord;
+///
+/// let record = SlotRecord {
+///     id: 1,
+///     name: "42-fix-login".to_string(),
+///     branch_type: "bugfix".to_string(),
+///     branch: "bugfix/42-fix-login".to_string(),
+///     path: "/tmp/wt/42-fix-login".to_string(),
+///     allocated_at: "1700000000".to_string(),
+///     issue_number: Some(42),
+///     issue_title: Some("Fix login".to_string()),
+/// };
+/// assert_eq!(record.issue_number, Some(42));
+/// ```
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SlotRecord {
     pub id: u32,
@@ -17,6 +35,10 @@ pub struct SlotRecord {
     pub branch: String,
     pub path: String,
     pub allocated_at: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub issue_number: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub issue_title: Option<String>,
 }
 
 /// Root JSON object of `slots.json`.
@@ -104,9 +126,63 @@ impl SlotRegistry {
         self.slots.iter().find(|s| s.id == id)
     }
 
+    /// Finds a mutable slot record by ID.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use git_claw::infra::registry::{SlotRecord, SlotRegistry};
+    ///
+    /// let mut registry = SlotRegistry::empty();
+    /// registry.slots.push(SlotRecord {
+    ///     id: 1,
+    ///     name: "demo".to_string(),
+    ///     branch_type: "feature".to_string(),
+    ///     branch: "feature/demo".to_string(),
+    ///     path: "/tmp/demo".to_string(),
+    ///     allocated_at: "1000".to_string(),
+    ///     issue_number: None,
+    ///     issue_title: None,
+    /// });
+    /// if let Some(slot) = registry.find_by_id_mut(1) {
+    ///     slot.issue_number = Some(7);
+    /// }
+    /// assert_eq!(registry.find_by_id(1).unwrap().issue_number, Some(7));
+    /// ```
+    pub fn find_by_id_mut(&mut self, id: u32) -> Option<&mut SlotRecord> {
+        self.slots.iter_mut().find(|s| s.id == id)
+    }
+
     /// Finds a slot by leaf name.
     pub fn find_by_name(&self, name: &str) -> Option<&SlotRecord> {
         self.slots.iter().find(|s| s.name == name)
+    }
+
+    /// Finds a slot linked to a forge issue number.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use git_claw::infra::registry::{SlotRecord, SlotRegistry};
+    ///
+    /// let mut registry = SlotRegistry::empty();
+    /// registry.slots.push(SlotRecord {
+    ///     id: 1,
+    ///     name: "42-fix-login".to_string(),
+    ///     branch_type: "bugfix".to_string(),
+    ///     branch: "bugfix/42-fix-login".to_string(),
+    ///     path: "/tmp/42-fix-login".to_string(),
+    ///     allocated_at: "1000".to_string(),
+    ///     issue_number: Some(42),
+    ///     issue_title: Some("Fix login".to_string()),
+    /// });
+    /// assert_eq!(registry.find_by_issue(42).unwrap().id, 1);
+    /// assert!(registry.find_by_issue(99).is_none());
+    /// ```
+    pub fn find_by_issue(&self, issue_number: u64) -> Option<&SlotRecord> {
+        self.slots
+            .iter()
+            .find(|s| s.issue_number == Some(issue_number))
     }
 
     /// Returns all currently occupied Slot IDs.
