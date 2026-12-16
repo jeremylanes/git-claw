@@ -1,5 +1,11 @@
 # Changelog
 
+## [v0.10.0] - 2026-12-16
+
+### Features
+
+- **pr**: add collaborator PR review commands (list, checkout, approve) and number-targeted merge/open
+
 ## [v0.9.0] - 2026-12-16
 
 ### Features
