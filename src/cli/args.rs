@@ -317,7 +317,7 @@ pub enum PrAction {
     /// Merge a Pull Request on the forge and clean up its worktree atomically
     #[command(long_about = None)]
     Merge {
-        /// Worktree name (inferred from cwd if omitted)
+        /// Worktree name or PR/MR number (inferred from cwd if omitted)
         name: Option<String>,
         /// Squash commits when merging
         #[arg(long, conflicts_with_all = ["rebase", "merge"])]
@@ -344,11 +344,63 @@ pub enum PrAction {
     /// Open the Pull Request / Merge Request in the browser
     #[command(long_about = None)]
     Open {
-        /// Worktree name (inferred from cwd if omitted)
+        /// Worktree name or PR/MR number (inferred from cwd if omitted)
         name: Option<String>,
         /// Remote repository name (defaults to configured remote or origin)
         #[arg(long)]
         remote: Option<String>,
+    },
+    /// List repository Pull Requests / Merge Requests across all authors (read-only)
+    #[command(long_about = None)]
+    List {
+        /// Filter by PR/MR state (open, closed, merged, all)
+        #[arg(long, default_value = "open", value_parser = ["open", "closed", "merged", "all"])]
+        state: String,
+        /// Maximum number of PRs/MRs to return
+        #[arg(long, default_value_t = 30)]
+        limit: u32,
+        /// Remote repository name (defaults to configured remote or origin)
+        #[arg(long)]
+        remote: Option<String>,
+        /// Output structured JSON summary to stdout
+        #[arg(long)]
+        json: bool,
+    },
+    /// Fetch a Pull Request / Merge Request into a fully isolated review worktree
+    #[command(long_about = None)]
+    Checkout {
+        /// Pull Request / Merge Request number
+        number: u64,
+        /// Custom worktree leaf name (defaults to pr-<number>)
+        #[arg(long)]
+        name: Option<String>,
+        /// Skip shared cache directory symlinking
+        #[arg(long)]
+        isolated: bool,
+        /// Automatically navigate (cd) to the review worktree after checkout
+        #[arg(long)]
+        cd: bool,
+        /// Remote repository name (defaults to configured remote or origin)
+        #[arg(long)]
+        remote: Option<String>,
+        /// Output structured JSON summary to stdout
+        #[arg(long)]
+        json: bool,
+    },
+    /// Approve a Pull Request / Merge Request by number or from an active worktree
+    #[command(long_about = None)]
+    Approve {
+        /// PR/MR number (e.g., 21 or #21) or worktree name (inferred from cwd if omitted)
+        name: Option<String>,
+        /// Optional approval review comment
+        #[arg(long, short = 'c')]
+        comment: Option<String>,
+        /// Remote repository name (defaults to configured remote or origin)
+        #[arg(long)]
+        remote: Option<String>,
+        /// Output structured JSON summary to stdout
+        #[arg(long)]
+        json: bool,
     },
 }
 

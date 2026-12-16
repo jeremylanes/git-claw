@@ -38,7 +38,10 @@ struct MockPrProvider {
     statuses: Mutex<BTreeMap<String, PrStatus>>,
     created: Mutex<Vec<CreatedPrCall>>,
     merged: Mutex<Vec<(String, MergeStrategy)>>,
+    merged_numbers: Mutex<Vec<(u64, MergeStrategy, bool)>>,
     opened: Mutex<Vec<String>>,
+    opened_numbers: Mutex<Vec<u64>>,
+    approved: Mutex<Vec<(u64, Option<String>)>>,
     next_number: Mutex<u64>,
 }
 
@@ -48,7 +51,10 @@ impl MockPrProvider {
             statuses: Mutex::new(BTreeMap::new()),
             created: Mutex::new(Vec::new()),
             merged: Mutex::new(Vec::new()),
+            merged_numbers: Mutex::new(Vec::new()),
             opened: Mutex::new(Vec::new()),
+            opened_numbers: Mutex::new(Vec::new()),
+            approved: Mutex::new(Vec::new()),
             next_number: Mutex::new(100),
         }
     }
@@ -68,8 +74,23 @@ impl MockPrProvider {
         self.opened.lock().unwrap().clone()
     }
 
+    #[allow(dead_code)]
+    fn opened_number_calls(&self) -> Vec<u64> {
+        self.opened_numbers.lock().unwrap().clone()
+    }
+
     fn merged_calls(&self) -> Vec<(String, MergeStrategy)> {
         self.merged.lock().unwrap().clone()
+    }
+
+    #[allow(dead_code)]
+    fn merged_number_calls(&self) -> Vec<(u64, MergeStrategy, bool)> {
+        self.merged_numbers.lock().unwrap().clone()
+    }
+
+    #[allow(dead_code)]
+    fn approved_calls(&self) -> Vec<(u64, Option<String>)> {
+        self.approved.lock().unwrap().clone()
     }
 }
 
@@ -102,6 +123,8 @@ impl PrProvider for MockPrProvider {
             PrStatus {
                 number,
                 url: url.clone(),
+                title: req.title.unwrap_or("").to_string(),
+                author: "tester".to_string(),
                 branch: req.branch.to_string(),
                 base: req.base.to_string(),
                 state,
@@ -140,6 +163,95 @@ impl PrProvider for MockPrProvider {
     fn open_pr(&self, _repo_root: &Path, branch: &str) -> Result<(), PrError> {
         self.opened.lock().unwrap().push(branch.to_string());
         Ok(())
+    }
+
+    fn list_prs(
+        &self,
+        _repo_root: &Path,
+        filter: &git_claw::infra::pr::PrListFilter<'_>,
+    ) -> Result<Vec<PrStatus>, PrError> {
+        let mut items: Vec<PrStatus> = self
+            .statuses
+            .lock()
+            .unwrap()
+            .values()
+            .filter(|st| match filter.state.to_ascii_lowercase().as_str() {
+                "open" => matches!(st.state, PrState::Open | PrState::Draft),
+                "merged" => st.state == PrState::Merged,
+                "closed" => st.state == PrState::Closed,
+                _ => true,
+            })
+            .cloned()
+            .collect();
+        items.sort_by_key(|s| s.number);
+        items.truncate(filter.limit as usize);
+        Ok(items)
+    }
+
+    fn get_pr_by_number(&self, _repo_root: &Path, number: u64) -> Result<PrStatus, PrError> {
+        self.statuses
+            .lock()
+            .unwrap()
+            .values()
+            .find(|st| st.number == number)
+            .cloned()
+            .ok_or_else(|| PrError::CommandFailed {
+                command: format!("mock pr view {}", number),
+                message: format!("PR #{} not found", number),
+            })
+    }
+
+    fn approve_pr(
+        &self,
+        _repo_root: &Path,
+        number: u64,
+        comment: Option<&str>,
+    ) -> Result<(), PrError> {
+        self.approved
+            .lock()
+            .unwrap()
+            .push((number, comment.map(|s| s.to_string())));
+        for st in self.statuses.lock().unwrap().values_mut() {
+            if st.number == number {
+                st.review_decision = ReviewDecision::Approved;
+            }
+        }
+        Ok(())
+    }
+
+    fn open_pr_by_number(&self, _repo_root: &Path, number: u64) -> Result<(), PrError> {
+        self.opened_numbers.lock().unwrap().push(number);
+        Ok(())
+    }
+
+    fn merge_pr_by_number(
+        &self,
+        _repo_root: &Path,
+        number: u64,
+        strategy: MergeStrategy,
+        delete_remote: bool,
+    ) -> Result<PrInfo, PrError> {
+        self.merged_numbers
+            .lock()
+            .unwrap()
+            .push((number, strategy, delete_remote));
+        let mut guard = self.statuses.lock().unwrap();
+        let st = guard
+            .values_mut()
+            .find(|s| s.number == number)
+            .ok_or_else(|| PrError::CommandFailed {
+                command: format!("mock pr merge {}", number),
+                message: format!("PR #{} not found", number),
+            })?;
+        st.state = PrState::Merged;
+        Ok(PrInfo {
+            number: st.number,
+            url: st.url.clone(),
+            branch: st.branch.clone(),
+            base: st.base.clone(),
+            state: PrState::Merged,
+            draft: false,
+        })
     }
 }
 
@@ -433,6 +545,8 @@ fn test_pr_status_single_and_all_skips_spikes() {
     provider.insert_status(PrStatus {
         number: 55,
         url: "https://github.com/acme/demo/pull/55".to_string(),
+        title: "Alpha feature".to_string(),
+        author: "alice".to_string(),
         branch: "feature/alpha".to_string(),
         base: "main".to_string(),
         state: PrState::Open,
@@ -607,6 +721,8 @@ fn test_pr_sync_merged_squash_cleans_worktree_runs_hook_and_pulls_main() {
     provider.insert_status(PrStatus {
         number: 201,
         url: "https://github.com/acme/demo/pull/201".to_string(),
+        title: "Squash me".to_string(),
+        author: "alice".to_string(),
         branch: "feature/squash-me".to_string(),
         base: "main".to_string(),
         state: PrState::Merged,
@@ -698,6 +814,8 @@ fn test_pr_sync_dirty_and_post_merge_commit_guards_with_force_override() {
     provider.insert_status(PrStatus {
         number: 202,
         url: "https://github.com/acme/demo/pull/202".to_string(),
+        title: "Guarded".to_string(),
+        author: "alice".to_string(),
         branch: "feature/guarded".to_string(),
         base: "main".to_string(),
         state: PrState::Merged,
@@ -787,6 +905,8 @@ fn test_pr_sync_all_batch_and_skips_unmerged_or_closed() {
     provider.insert_status(PrStatus {
         number: 301,
         url: "https://github.com/acme/demo/pull/301".to_string(),
+        title: "Merged one".to_string(),
+        author: "alice".to_string(),
         branch: "feature/merged-one".to_string(),
         base: "main".to_string(),
         state: PrState::Merged,
@@ -798,6 +918,8 @@ fn test_pr_sync_all_batch_and_skips_unmerged_or_closed() {
     provider.insert_status(PrStatus {
         number: 302,
         url: "https://github.com/acme/demo/pull/302".to_string(),
+        title: "Open one".to_string(),
+        author: "bob".to_string(),
         branch: "feature/open-one".to_string(),
         base: "main".to_string(),
         state: PrState::Open,
@@ -809,6 +931,8 @@ fn test_pr_sync_all_batch_and_skips_unmerged_or_closed() {
     provider.insert_status(PrStatus {
         number: 303,
         url: "https://github.com/acme/demo/pull/303".to_string(),
+        title: "Closed one".to_string(),
+        author: "carol".to_string(),
         branch: "bugfix/closed-one".to_string(),
         base: "main".to_string(),
         state: PrState::Closed,
@@ -880,6 +1004,8 @@ fn test_pr_sync_dirty_main_warns_without_failing_cleanup() {
     provider.insert_status(PrStatus {
         number: 401,
         url: "https://github.com/acme/demo/pull/401".to_string(),
+        title: "Clean wt".to_string(),
+        author: "alice".to_string(),
         branch: "feature/clean-wt".to_string(),
         base: "main".to_string(),
         state: PrState::Merged,
@@ -928,6 +1054,8 @@ fn test_pr_merge_merges_and_cleans_up_atomically() {
     provider.insert_status(PrStatus {
         number: 501,
         url: "https://github.com/acme/demo/pull/501".to_string(),
+        title: "Ship it".to_string(),
+        author: "alice".to_string(),
         branch: "feature/ship-it".to_string(),
         base: "main".to_string(),
         state: PrState::Open,
@@ -1057,6 +1185,8 @@ fn test_pr_merge_rejects_spike_and_sync_all_skips_dirty_merged() {
     provider.insert_status(PrStatus {
         number: 601,
         url: "https://github.com/acme/demo/pull/601".to_string(),
+        title: "Clean merged".to_string(),
+        author: "alice".to_string(),
         branch: "feature/clean-merged".to_string(),
         base: "main".to_string(),
         state: PrState::Merged,
@@ -1068,6 +1198,8 @@ fn test_pr_merge_rejects_spike_and_sync_all_skips_dirty_merged() {
     provider.insert_status(PrStatus {
         number: 602,
         url: "https://github.com/acme/demo/pull/602".to_string(),
+        title: "Dirty merged".to_string(),
+        author: "bob".to_string(),
         branch: "feature/dirty-merged".to_string(),
         base: "main".to_string(),
         state: PrState::Merged,
@@ -1352,6 +1484,8 @@ directories = ["node_modules"]
     provider.insert_status(PrStatus {
         number: 801,
         url: "https://github.com/acme/demo/pull/801".to_string(),
+        title: "Artifacts wt".to_string(),
+        author: "alice".to_string(),
         branch: "feature/artifacts-wt".to_string(),
         base: "main".to_string(),
         state: PrState::Merged,
@@ -1421,6 +1555,8 @@ fn test_pr_merge_blocks_unpushed_local_commits_unless_force() {
     provider.insert_status(PrStatus {
         number: 802,
         url: "https://github.com/acme/demo/pull/802".to_string(),
+        title: "Unpushed merge".to_string(),
+        author: "alice".to_string(),
         branch: "feature/unpushed-merge".to_string(),
         base: "main".to_string(),
         state: PrState::Open,
@@ -1498,6 +1634,8 @@ fn test_pr_sync_cleans_orphaned_manually_deleted_worktree_branch() {
     provider.insert_status(PrStatus {
         number: 803,
         url: "https://github.com/acme/demo/pull/803".to_string(),
+        title: "Orphan wt".to_string(),
+        author: "alice".to_string(),
         branch: "feature/orphan-wt".to_string(),
         base: "main".to_string(),
         state: PrState::Merged,
@@ -1695,5 +1833,682 @@ exit 1
     assert!(
         !gh_404_out.status.success(),
         "HTTP 404 Not Found must fail explicitly instead of silently returning NONE"
+    );
+}
+
+#[test]
+fn test_pr_list_works_with_zero_local_worktrees_and_state_filter() {
+    let (_remote_dir, repo_dir, _wt_parent) = setup_repo_with_remote("");
+    let repo_path = repo_dir.path();
+    let provider = MockPrProvider::new();
+
+    provider.insert_status(PrStatus {
+        number: 21,
+        url: "https://github.com/acme/demo/pull/21".to_string(),
+        title: "Add team PR review".to_string(),
+        author: "alice".to_string(),
+        branch: "feature/team-review".to_string(),
+        base: "main".to_string(),
+        state: PrState::Open,
+        review_decision: ReviewDecision::ReviewRequired,
+        checks_state: ChecksState::Passing,
+        mergeable: MergeableState::Mergeable,
+        head_sha: "aaa111".to_string(),
+    });
+    provider.insert_status(PrStatus {
+        number: 20,
+        url: "https://github.com/acme/demo/pull/20".to_string(),
+        title: "Old merged PR".to_string(),
+        author: "bob".to_string(),
+        branch: "feature/old".to_string(),
+        base: "main".to_string(),
+        state: PrState::Merged,
+        review_decision: ReviewDecision::Approved,
+        checks_state: ChecksState::Passing,
+        mergeable: MergeableState::Unknown,
+        head_sha: "bbb222".to_string(),
+    });
+
+    let open_summary = git_claw::workflow::pr::pr_list_with_provider(
+        git_claw::workflow::pr::PrListOptions {
+            state: "open",
+            limit: 30,
+            remote: None,
+            repo_root: Some(repo_path),
+        },
+        &provider,
+        true,
+    )
+    .expect("pr list open");
+    assert_eq!(open_summary.pull_requests.len(), 1);
+    assert_eq!(open_summary.pull_requests[0].number, 21);
+    assert_eq!(open_summary.pull_requests[0].title, "Add team PR review");
+    assert_eq!(open_summary.pull_requests[0].author, "alice");
+
+    let all_summary = git_claw::workflow::pr::pr_list_with_provider(
+        git_claw::workflow::pr::PrListOptions {
+            state: "all",
+            limit: 30,
+            remote: None,
+            repo_root: Some(repo_path),
+        },
+        &provider,
+        true,
+    )
+    .expect("pr list all");
+    assert_eq!(all_summary.pull_requests.len(), 2);
+}
+
+#[test]
+fn test_pr_checkout_creates_isolated_worktree_with_slot_and_pr_number() {
+    let (remote_dir, repo_dir, wt_parent) = setup_repo_with_remote("[ports]\nPORT_WEB = 8000\n");
+    let repo_path = repo_dir.path();
+
+    // Simulate a teammate pushing a PR commit to refs/pull/21/head on the bare remote
+    let teammate_dir = tempdir().expect("teammate clone");
+    assert!(Command::new("git")
+        .args([
+            "clone",
+            &remote_dir.path().to_string_lossy(),
+            &teammate_dir.path().to_string_lossy(),
+        ])
+        .output()
+        .expect("clone")
+        .status
+        .success());
+    let _ = Command::new("git")
+        .args(["config", "user.name", "Alice"])
+        .current_dir(teammate_dir.path())
+        .output();
+    let _ = Command::new("git")
+        .args(["config", "user.email", "alice@test.local"])
+        .current_dir(teammate_dir.path())
+        .output();
+    assert!(Command::new("git")
+        .args(["checkout", "-b", "feature/teammate-pr"])
+        .current_dir(teammate_dir.path())
+        .output()
+        .expect("checkout")
+        .status
+        .success());
+    fs::write(teammate_dir.path().join("TEAMMATE.txt"), "review me").expect("write");
+    assert!(Command::new("git")
+        .args(["add", "TEAMMATE.txt"])
+        .current_dir(teammate_dir.path())
+        .output()
+        .expect("add")
+        .status
+        .success());
+    assert!(Command::new("git")
+        .args(["commit", "-m", "feat: teammate PR"])
+        .current_dir(teammate_dir.path())
+        .output()
+        .expect("commit")
+        .status
+        .success());
+    assert!(Command::new("git")
+        .args(["push", "origin", "HEAD:refs/pull/21/head"])
+        .current_dir(teammate_dir.path())
+        .output()
+        .expect("push")
+        .status
+        .success());
+
+    let head_sha = git_claw::infra::git::git_head_oid(teammate_dir.path()).expect("head oid");
+    let provider = MockPrProvider::new();
+    provider.insert_status(PrStatus {
+        number: 21,
+        url: "https://github.com/acme/demo/pull/21".to_string(),
+        title: "Teammate feature".to_string(),
+        author: "alice".to_string(),
+        branch: "feature/teammate-pr".to_string(),
+        base: "main".to_string(),
+        state: PrState::Open,
+        review_decision: ReviewDecision::ReviewRequired,
+        checks_state: ChecksState::Passing,
+        mergeable: MergeableState::Mergeable,
+        head_sha,
+    });
+
+    let summary = git_claw::workflow::pr::pr_checkout_with_provider(
+        git_claw::workflow::pr::PrCheckoutOptions {
+            number: 21,
+            name: None,
+            isolated: false,
+            remote: None,
+            repo_root: Some(repo_path),
+        },
+        &provider,
+        true,
+    )
+    .expect("pr checkout 21");
+
+    assert_eq!(summary.number, 21);
+    assert_eq!(summary.name, "pr-21");
+    assert_eq!(summary.slot_id, 1);
+    assert_eq!(summary.branch, "feature/teammate-pr");
+    assert_eq!(summary.ports.get("PORT_WEB"), Some(&8001));
+    let wt_path = wt_parent.path().join("pr-21");
+    assert!(wt_path.join(".env.worktree").exists());
+    assert_eq!(
+        fs::read_to_string(wt_path.join("TEAMMATE.txt")).expect("reads TEAMMATE.txt"),
+        "review me"
+    );
+
+    // Duplicate checkout of the same PR must be rejected
+    let dup = git_claw::workflow::pr::pr_checkout_with_provider(
+        git_claw::workflow::pr::PrCheckoutOptions {
+            number: 21,
+            name: Some("pr-21-again"),
+            isolated: false,
+            remote: None,
+            repo_root: Some(repo_path),
+        },
+        &provider,
+        true,
+    );
+    assert!(dup.is_err(), "duplicate PR checkout must fail");
+}
+
+#[test]
+fn test_pr_approve_open_and_merge_by_number_from_main() {
+    let (_remote_dir, repo_dir, _wt_parent) = setup_repo_with_remote("");
+    let repo_path = repo_dir.path();
+    let provider = MockPrProvider::new();
+
+    provider.insert_status(PrStatus {
+        number: 21,
+        url: "https://github.com/acme/demo/pull/21".to_string(),
+        title: "Teammate fix".to_string(),
+        author: "alice".to_string(),
+        branch: "feature/teammate-fix".to_string(),
+        base: "main".to_string(),
+        state: PrState::Open,
+        review_decision: ReviewDecision::ReviewRequired,
+        checks_state: ChecksState::Passing,
+        mergeable: MergeableState::Mergeable,
+        head_sha: "abc1234".to_string(),
+    });
+
+    // Approve by #21 from main with comment
+    let approve = git_claw::workflow::pr::pr_approve_with_provider(
+        git_claw::workflow::pr::PrApproveOptions {
+            name: Some("#21"),
+            comment: Some("LGTM"),
+            remote: None,
+            repo_root: Some(repo_path),
+        },
+        &provider,
+        true,
+    )
+    .expect("pr approve #21");
+    assert_eq!(approve.number, 21);
+    assert!(approve.approved);
+    assert_eq!(
+        provider.approved_calls(),
+        vec![(21, Some("LGTM".to_string()))]
+    );
+
+    // Open by number from main without local worktree
+    pr_open_with_provider(
+        PrOpenOptions {
+            name: Some("21"),
+            remote: None,
+            repo_root: Some(repo_path),
+        },
+        &provider,
+    )
+    .expect("pr open 21");
+    assert_eq!(provider.opened_number_calls(), vec![21]);
+
+    // Merge by number from main without local worktree
+    let merge = pr_merge_with_provider(
+        PrMergeOptions {
+            name: Some("21"),
+            strategy: MergeStrategy::Squash,
+            remote: None,
+            keep_remote: false,
+            force: false,
+            repo_root: Some(repo_path),
+        },
+        &provider,
+        true,
+    )
+    .expect("pr merge 21 from main");
+    assert_eq!(merge.number, 21);
+    assert_eq!(merge.slot_id, None);
+    assert_eq!(merge.name, "pr-21");
+    assert_eq!(
+        provider.merged_number_calls(),
+        vec![(21, MergeStrategy::Squash, true)]
+    );
+}
+
+#[test]
+fn test_pr_checkout_fallback_branch_ref_approve_from_worktree_and_merge_by_number_cleanup() {
+    let (remote_dir, repo_dir, wt_parent) = setup_repo_with_remote("");
+    let repo_path = repo_dir.path();
+
+    // Push a plain branch ref (no refs/pull/33/head) to verify branch-ref fallback
+    let teammate_dir = tempdir().expect("teammate clone");
+    assert!(Command::new("git")
+        .args([
+            "clone",
+            &remote_dir.path().to_string_lossy(),
+            &teammate_dir.path().to_string_lossy(),
+        ])
+        .output()
+        .expect("clone")
+        .status
+        .success());
+    let _ = Command::new("git")
+        .args(["config", "user.name", "Bob"])
+        .current_dir(teammate_dir.path())
+        .output();
+    let _ = Command::new("git")
+        .args(["config", "user.email", "bob@test.local"])
+        .current_dir(teammate_dir.path())
+        .output();
+    assert!(Command::new("git")
+        .args(["checkout", "-b", "feature/fallback-pr"])
+        .current_dir(teammate_dir.path())
+        .output()
+        .expect("checkout")
+        .status
+        .success());
+    fs::write(teammate_dir.path().join("FALLBACK.txt"), "branch ref ok").expect("write");
+    assert!(Command::new("git")
+        .args(["add", "FALLBACK.txt"])
+        .current_dir(teammate_dir.path())
+        .output()
+        .expect("add")
+        .status
+        .success());
+    assert!(Command::new("git")
+        .args(["commit", "-m", "feat: fallback ref"])
+        .current_dir(teammate_dir.path())
+        .output()
+        .expect("commit")
+        .status
+        .success());
+    assert!(Command::new("git")
+        .args(["push", "-u", "origin", "feature/fallback-pr"])
+        .current_dir(teammate_dir.path())
+        .output()
+        .expect("push")
+        .status
+        .success());
+
+    let head_sha = git_claw::infra::git::git_head_oid(teammate_dir.path()).expect("head oid");
+    let provider = MockPrProvider::new();
+    provider.insert_status(PrStatus {
+        number: 33,
+        url: "https://github.com/acme/demo/pull/33".to_string(),
+        title: "Fallback branch PR".to_string(),
+        author: "bob".to_string(),
+        branch: "feature/fallback-pr".to_string(),
+        base: "main".to_string(),
+        state: PrState::Open,
+        review_decision: ReviewDecision::ReviewRequired,
+        checks_state: ChecksState::Passing,
+        mergeable: MergeableState::Mergeable,
+        head_sha,
+    });
+
+    let checked_out = git_claw::workflow::pr::pr_checkout_with_provider(
+        git_claw::workflow::pr::PrCheckoutOptions {
+            number: 33,
+            name: Some("review-33"),
+            isolated: false,
+            remote: None,
+            repo_root: Some(repo_path),
+        },
+        &provider,
+        true,
+    )
+    .expect("pr checkout fallback");
+    let wt_path = wt_parent.path().join("review-33");
+    assert_eq!(checked_out.name, "review-33");
+    assert_eq!(
+        fs::read_to_string(wt_path.join("FALLBACK.txt")).expect("reads FALLBACK.txt"),
+        "branch ref ok"
+    );
+
+    // Approve from inside the review worktree with name: None
+    let approved = git_claw::workflow::pr::pr_approve_with_provider(
+        git_claw::workflow::pr::PrApproveOptions {
+            name: None,
+            comment: None,
+            remote: None,
+            repo_root: Some(&wt_path),
+        },
+        &provider,
+        true,
+    )
+    .expect("pr approve from worktree");
+    assert_eq!(approved.number, 33);
+    assert_eq!(provider.approved_calls(), vec![(33, None)]);
+
+    // Merge by PR number when a local review worktree exists -> tears down worktree & frees slot!
+    let merged = pr_merge_with_provider(
+        PrMergeOptions {
+            name: Some("33"),
+            strategy: MergeStrategy::Squash,
+            remote: None,
+            keep_remote: false,
+            force: false,
+            repo_root: Some(repo_path),
+        },
+        &provider,
+        true,
+    )
+    .expect("pr merge 33 with local worktree");
+    assert_eq!(merged.number, 33);
+    assert_eq!(merged.slot_id, Some(1));
+    assert_eq!(merged.name, "review-33");
+    assert!(!wt_path.exists(), "review worktree should be cleaned up");
+}
+
+#[test]
+fn test_fork_pr_checkout_status_approve_open_and_merge_use_pr_number() {
+    let (remote_dir, repo_dir, wt_parent) = setup_repo_with_remote("");
+    let repo_path = repo_dir.path();
+
+    // Simulate a fork PR whose head branch is named "main" (pushed to refs/pull/44/head)
+    let fork_dir = tempdir().expect("fork clone");
+    assert!(Command::new("git")
+        .args([
+            "clone",
+            &remote_dir.path().to_string_lossy(),
+            &fork_dir.path().to_string_lossy(),
+        ])
+        .output()
+        .expect("clone")
+        .status
+        .success());
+    let _ = Command::new("git")
+        .args(["config", "user.name", "ForkContributor"])
+        .current_dir(fork_dir.path())
+        .output();
+    let _ = Command::new("git")
+        .args(["config", "user.email", "fork@test.local"])
+        .current_dir(fork_dir.path())
+        .output();
+    fs::write(fork_dir.path().join("FORK.txt"), "from fork main").expect("write");
+    assert!(Command::new("git")
+        .args(["add", "FORK.txt"])
+        .current_dir(fork_dir.path())
+        .output()
+        .expect("add")
+        .status
+        .success());
+    assert!(Command::new("git")
+        .args(["commit", "-m", "feat: fork PR"])
+        .current_dir(fork_dir.path())
+        .output()
+        .expect("commit")
+        .status
+        .success());
+    assert!(Command::new("git")
+        .args(["push", "origin", "HEAD:refs/pull/44/head"])
+        .current_dir(fork_dir.path())
+        .output()
+        .expect("push")
+        .status
+        .success());
+
+    let head_sha = git_claw::infra::git::git_head_oid(fork_dir.path()).expect("head oid");
+    let provider = MockPrProvider::new();
+    provider.insert_status(PrStatus {
+        number: 44,
+        url: "https://github.com/acme/demo/pull/44".to_string(),
+        title: "Fork PR from main".to_string(),
+        author: "forker".to_string(),
+        branch: "main".to_string(),
+        base: "main".to_string(),
+        state: PrState::Open,
+        review_decision: ReviewDecision::ReviewRequired,
+        checks_state: ChecksState::Passing,
+        mergeable: MergeableState::Mergeable,
+        head_sha,
+    });
+
+    // Checkout falls back to local branch "pr/44" because pr.branch == main_branch
+    let checked = git_claw::workflow::pr::pr_checkout_with_provider(
+        git_claw::workflow::pr::PrCheckoutOptions {
+            number: 44,
+            name: None,
+            isolated: false,
+            remote: None,
+            repo_root: Some(repo_path),
+        },
+        &provider,
+        true,
+    )
+    .expect("pr checkout 44");
+    assert_eq!(checked.branch, "pr/44");
+    let wt_path = wt_parent.path().join("pr-44");
+
+    // pr status from inside review worktree must resolve PR #44 via slot.pr_number
+    let status = pr_status_with_provider(
+        PrStatusOptions {
+            name: None,
+            all: false,
+            remote: None,
+            repo_root: Some(&wt_path),
+        },
+        &provider,
+        true,
+    )
+    .expect("pr status in fork review worktree");
+    assert_eq!(status.pull_requests.len(), 1);
+    assert_eq!(status.pull_requests[0].number, Some(44));
+    assert_eq!(status.pull_requests[0].state, "OPEN");
+
+    // pr approve from inside review worktree must resolve PR #44 via slot.pr_number
+    let approved = git_claw::workflow::pr::pr_approve_with_provider(
+        git_claw::workflow::pr::PrApproveOptions {
+            name: None,
+            comment: Some("Looks good"),
+            remote: None,
+            repo_root: Some(&wt_path),
+        },
+        &provider,
+        true,
+    )
+    .expect("pr approve in fork review worktree");
+    assert_eq!(approved.number, 44);
+    assert_eq!(
+        provider.approved_calls(),
+        vec![(44, Some("Looks good".to_string()))]
+    );
+
+    // pr open 44 must call open_pr_by_number(44), not open_pr("pr/44")
+    pr_open_with_provider(
+        PrOpenOptions {
+            name: Some("44"),
+            remote: None,
+            repo_root: Some(repo_path),
+        },
+        &provider,
+    )
+    .expect("pr open 44");
+    assert_eq!(provider.opened_number_calls(), vec![44]);
+    assert!(provider.opened_calls().is_empty());
+
+    // pr merge 44 must merge via merge_pr_by_number(44) and tear down the review worktree
+    let merged = pr_merge_with_provider(
+        PrMergeOptions {
+            name: Some("44"),
+            strategy: MergeStrategy::Squash,
+            remote: None,
+            keep_remote: true,
+            force: false,
+            repo_root: Some(repo_path),
+        },
+        &provider,
+        true,
+    )
+    .expect("pr merge 44");
+    assert_eq!(merged.number, 44);
+    assert_eq!(merged.slot_id, Some(1));
+    assert!(!wt_path.exists());
+    assert_eq!(
+        provider.merged_number_calls(),
+        vec![(44, MergeStrategy::Squash, false)]
+    );
+}
+
+#[test]
+fn test_pr_checkout_falls_back_when_pr_branch_checked_out_in_primary_repo() {
+    let (remote_dir, repo_dir, _wt_parent) = setup_repo_with_remote("");
+    let repo_path = repo_dir.path();
+
+    // Check out feature/active-in-primary directly in the primary repository
+    assert!(Command::new("git")
+        .args(["checkout", "-b", "feature/active-in-primary"])
+        .current_dir(repo_path)
+        .output()
+        .expect("checkout primary")
+        .status
+        .success());
+    fs::write(repo_path.join("PRIMARY.txt"), "active").expect("write");
+    assert!(Command::new("git")
+        .args(["add", "PRIMARY.txt"])
+        .current_dir(repo_path)
+        .output()
+        .expect("add")
+        .status
+        .success());
+    assert!(Command::new("git")
+        .args(["commit", "-m", "feat: primary branch"])
+        .current_dir(repo_path)
+        .output()
+        .expect("commit")
+        .status
+        .success());
+    assert!(Command::new("git")
+        .args(["push", "origin", "HEAD:refs/pull/45/head"])
+        .current_dir(repo_path)
+        .output()
+        .expect("push")
+        .status
+        .success());
+    let _ = remote_dir;
+
+    let provider = MockPrProvider::new();
+    provider.insert_status(PrStatus {
+        number: 45,
+        url: "https://github.com/acme/demo/pull/45".to_string(),
+        title: "Active in primary".to_string(),
+        author: "alice".to_string(),
+        branch: "feature/active-in-primary".to_string(),
+        base: "main".to_string(),
+        state: PrState::Open,
+        review_decision: ReviewDecision::ReviewRequired,
+        checks_state: ChecksState::Passing,
+        mergeable: MergeableState::Mergeable,
+        head_sha: String::new(),
+    });
+
+    let summary = git_claw::workflow::pr::pr_checkout_with_provider(
+        git_claw::workflow::pr::PrCheckoutOptions {
+            number: 45,
+            name: None,
+            isolated: false,
+            remote: None,
+            repo_root: Some(repo_path),
+        },
+        &provider,
+        true,
+    )
+    .expect("pr checkout falls back to pr/45 when branch is checked out in primary");
+    assert_eq!(summary.branch, "pr/45");
+}
+
+#[test]
+fn test_pr_merge_by_number_without_worktree_deletes_or_keeps_remote_branch() {
+    let (_remote_dir, repo_dir, _wt_parent) = setup_repo_with_remote("");
+    let repo_path = repo_dir.path();
+
+    // Push two remote branches directly
+    for br in ["feature/remote-del", "feature/remote-keep"] {
+        assert!(Command::new("git")
+            .args(["push", "origin", &format!("HEAD:refs/heads/{}", br)])
+            .current_dir(repo_path)
+            .output()
+            .expect("push remote branch")
+            .status
+            .success());
+    }
+
+    let provider = MockPrProvider::new();
+    provider.insert_status(PrStatus {
+        number: 46,
+        url: "https://github.com/acme/demo/pull/46".to_string(),
+        title: "Delete remote".to_string(),
+        author: "alice".to_string(),
+        branch: "feature/remote-del".to_string(),
+        base: "main".to_string(),
+        state: PrState::Open,
+        review_decision: ReviewDecision::Approved,
+        checks_state: ChecksState::Passing,
+        mergeable: MergeableState::Mergeable,
+        head_sha: String::new(),
+    });
+    provider.insert_status(PrStatus {
+        number: 47,
+        url: "https://github.com/acme/demo/pull/47".to_string(),
+        title: "Keep remote".to_string(),
+        author: "bob".to_string(),
+        branch: "feature/remote-keep".to_string(),
+        base: "main".to_string(),
+        state: PrState::Open,
+        review_decision: ReviewDecision::Approved,
+        checks_state: ChecksState::Passing,
+        mergeable: MergeableState::Mergeable,
+        head_sha: String::new(),
+    });
+
+    // Merge #46 with keep_remote: false -> remote branch must actually be deleted
+    let del_summary = pr_merge_with_provider(
+        PrMergeOptions {
+            name: Some("46"),
+            strategy: MergeStrategy::Squash,
+            remote: None,
+            keep_remote: false,
+            force: false,
+            repo_root: Some(repo_path),
+        },
+        &provider,
+        true,
+    )
+    .expect("merge #46");
+    assert!(del_summary.remote_deleted);
+    assert!(
+        !git_claw::infra::git::git_remote_branch_exists(repo_path, "origin", "feature/remote-del")
+            .expect("check remote"),
+        "remote branch feature/remote-del should have been deleted"
+    );
+
+    // Merge #47 with keep_remote: true -> remote branch must remain on remote
+    let keep_summary = pr_merge_with_provider(
+        PrMergeOptions {
+            name: Some("47"),
+            strategy: MergeStrategy::Squash,
+            remote: None,
+            keep_remote: true,
+            force: false,
+            repo_root: Some(repo_path),
+        },
+        &provider,
+        true,
+    )
+    .expect("merge #47");
+    assert!(!keep_summary.remote_deleted);
+    assert!(
+        git_claw::infra::git::git_remote_branch_exists(repo_path, "origin", "feature/remote-keep")
+            .expect("check remote"),
+        "remote branch feature/remote-keep should have been preserved"
     );
 }

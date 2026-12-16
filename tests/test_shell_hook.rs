@@ -1044,3 +1044,229 @@ echo "AFTER_42_CD: " (pwd)
         stdout
     );
 }
+
+fn setup_repo_for_pr_checkout_shell_hook() -> (
+    tempfile::TempDir,
+    tempfile::TempDir,
+    tempfile::TempDir,
+    tempfile::TempDir,
+) {
+    let (remote_dir, repo_dir, wt_parent, fake_bin) = setup_repo_for_pr_shell_hook();
+
+    // Push two teammate PR refs (refs/pull/21/head and refs/pull/22/head) to the bare remote
+    let teammate_dir = tempdir().expect("teammate clone");
+    assert!(StdCommand::new("git")
+        .args([
+            "clone",
+            &remote_dir.path().to_string_lossy(),
+            &teammate_dir.path().to_string_lossy(),
+        ])
+        .output()
+        .expect("clone")
+        .status
+        .success());
+    let _ = StdCommand::new("git")
+        .args(["config", "user.name", "Alice"])
+        .current_dir(teammate_dir.path())
+        .output();
+    let _ = StdCommand::new("git")
+        .args(["config", "user.email", "alice@test.local"])
+        .current_dir(teammate_dir.path())
+        .output();
+    assert!(StdCommand::new("git")
+        .args(["checkout", "-b", "feature/pr-21"])
+        .current_dir(teammate_dir.path())
+        .output()
+        .expect("checkout 21")
+        .status
+        .success());
+    fs::write(teammate_dir.path().join("PR21.txt"), "pr 21").expect("write 21");
+    assert!(StdCommand::new("git")
+        .args(["add", "PR21.txt"])
+        .current_dir(teammate_dir.path())
+        .output()
+        .expect("add 21")
+        .status
+        .success());
+    assert!(StdCommand::new("git")
+        .args(["commit", "-m", "feat: pr 21"])
+        .current_dir(teammate_dir.path())
+        .output()
+        .expect("commit 21")
+        .status
+        .success());
+    assert!(StdCommand::new("git")
+        .args(["push", "origin", "HEAD:refs/pull/21/head"])
+        .current_dir(teammate_dir.path())
+        .output()
+        .expect("push 21")
+        .status
+        .success());
+
+    assert!(StdCommand::new("git")
+        .args(["checkout", "-b", "feature/pr-22", "main"])
+        .current_dir(teammate_dir.path())
+        .output()
+        .expect("checkout 22")
+        .status
+        .success());
+    fs::write(teammate_dir.path().join("PR22.txt"), "pr 22").expect("write 22");
+    assert!(StdCommand::new("git")
+        .args(["add", "PR22.txt"])
+        .current_dir(teammate_dir.path())
+        .output()
+        .expect("add 22")
+        .status
+        .success());
+    assert!(StdCommand::new("git")
+        .args(["commit", "-m", "feat: pr 22"])
+        .current_dir(teammate_dir.path())
+        .output()
+        .expect("commit 22")
+        .status
+        .success());
+    assert!(StdCommand::new("git")
+        .args(["push", "origin", "HEAD:refs/pull/22/head"])
+        .current_dir(teammate_dir.path())
+        .output()
+        .expect("push 22")
+        .status
+        .success());
+
+    let mock_gh = fake_bin.path().join("gh");
+    let script = r#"#!/bin/sh
+if [ "$1" = "pr" ] && [ "$2" = "view" ]; then
+    target="$3"
+    if [ "$target" = "21" ]; then
+        printf '{"number":21,"url":"https://github.com/acme/demo/pull/21","title":"PR 21","author":{"login":"alice"},"headRefName":"feature/pr-21","baseRefName":"main","state":"OPEN","isDraft":false,"reviewDecision":"REVIEW_REQUIRED","mergeable":"MERGEABLE","headRefOid":"","statusCheckRollup":[]}\n'
+        exit 0
+    elif [ "$target" = "22" ]; then
+        printf '{"number":22,"url":"https://github.com/acme/demo/pull/22","title":"PR 22","author":{"login":"bob"},"headRefName":"feature/pr-22","baseRefName":"main","state":"OPEN","isDraft":false,"reviewDecision":"REVIEW_REQUIRED","mergeable":"MERGEABLE","headRefOid":"","statusCheckRollup":[]}\n'
+        exit 0
+    fi
+fi
+exit 1
+"#;
+    fs::write(&mock_gh, script).expect("write mock gh");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&mock_gh, fs::Permissions::from_mode(0o755)).expect("chmod mock gh");
+    }
+
+    (remote_dir, repo_dir, wt_parent, fake_bin)
+}
+
+#[test]
+fn test_shell_hook_pr_checkout_cd_in_bash() {
+    let (_remote_dir, repo_dir, wt_parent, fake_bin) = setup_repo_for_pr_checkout_shell_hook();
+    let repo_path = repo_dir.path();
+
+    let bin_path = assert_cmd::cargo::cargo_bin("git-claw");
+    let bin_dir = bin_path.parent().expect("bin dir");
+
+    let hook_script = generate_shell_hook("bash");
+    let test_script = format!(
+        r#"
+export PATH="{}:{}:$PATH"
+{}
+
+cd "{}"
+git claw pr checkout 21 --cd
+echo "AFTER_21_CD: $(pwd)"
+cd "{}"
+git claw mr checkout --remote origin 22 --name review-22 --cd
+echo "AFTER_22_CD: $(pwd)"
+"#,
+        fake_bin.path().display(),
+        bin_dir.display(),
+        hook_script,
+        repo_path.display(),
+        repo_path.display()
+    );
+
+    let output = StdCommand::new("bash")
+        .args(["-c", &test_script])
+        .output()
+        .expect("run bash");
+
+    assert!(
+        output.status.success(),
+        "bash failed: stdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let wt21 = wt_parent.path().join("pr-21");
+    let wt21_canon = wt21.canonicalize().unwrap_or_else(|_| wt21.clone());
+    let wt22 = wt_parent.path().join("review-22");
+    let wt22_canon = wt22.canonicalize().unwrap_or_else(|_| wt22.clone());
+
+    assert!(
+        stdout.contains(&format!("AFTER_21_CD: {}", wt21.display()))
+            || stdout.contains(&format!("AFTER_21_CD: {}", wt21_canon.display())),
+        "expected bash pr checkout 21 --cd to enter {}, got:\n{}",
+        wt21.display(),
+        stdout
+    );
+    assert!(
+        stdout.contains(&format!("AFTER_22_CD: {}", wt22.display()))
+            || stdout.contains(&format!("AFTER_22_CD: {}", wt22_canon.display())),
+        "expected bash mr checkout 22 --name review-22 --cd to enter {}, got:\n{}",
+        wt22.display(),
+        stdout
+    );
+}
+
+#[test]
+fn test_shell_hook_pr_checkout_cd_in_fish() {
+    if StdCommand::new("fish").arg("--version").output().is_err() {
+        return;
+    }
+
+    let (_remote_dir, repo_dir, wt_parent, fake_bin) = setup_repo_for_pr_checkout_shell_hook();
+    let repo_path = repo_dir.path();
+
+    let bin_path = assert_cmd::cargo::cargo_bin("git-claw");
+    let bin_dir = bin_path.parent().expect("bin dir");
+
+    let hook_script = generate_shell_hook("fish");
+    let test_script = format!(
+        r#"
+set -gx PATH "{}" "{}" $PATH
+{}
+
+cd "{}"
+git claw pr checkout 21 --cd
+echo "AFTER_21_CD: " (pwd)
+"#,
+        fake_bin.path().display(),
+        bin_dir.display(),
+        hook_script,
+        repo_path.display()
+    );
+
+    let output = StdCommand::new("fish")
+        .args(["-c", &test_script])
+        .output()
+        .expect("run fish");
+
+    assert!(
+        output.status.success(),
+        "fish failed: stdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let wt21 = wt_parent.path().join("pr-21");
+    let wt21_canon = wt21.canonicalize().unwrap_or_else(|_| wt21.clone());
+    assert!(
+        stdout.contains(&format!("AFTER_21_CD:  {}", wt21.display()))
+            || stdout.contains(&format!("AFTER_21_CD:  {}", wt21_canon.display())),
+        "expected fish pr checkout 21 --cd to enter {}, got:\n{}",
+        wt21.display(),
+        stdout
+    );
+}

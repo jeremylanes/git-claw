@@ -1,0 +1,35 @@
+# tickets.toml — epic-team-pr-review-workflow child stories
+# Managed by BMad Method. Order below is build order.
+
+[[entry]]
+id = 1
+type = "story"
+title = "Extend PrProvider, Git PR ref fetch, and SlotRecord pr_number metadata"
+description = "Extend PrStatus with title/author, add list_prs, get_pr_by_number, approve_pr, and merge_pr_by_number to PrProvider (GhProvider & GlabProvider), add git_fetch_pr_ref helper, and add backward-compatible pr_number to SlotRecord."
+verify = "Unit and integration tests verify gh/glab PR list/author/title parsing, git_fetch_pr_ref, and SlotRegistry pr_number persistence."
+covers = ["FR-13"]
+after = []
+hitl = false
+risk = "low"
+
+[[entry]]
+id = 2
+type = "story"
+title = "Implement pr list, pr checkout, pr approve, and number-targeted pr merge/open"
+description = "Implement workflow/pr.rs list, checkout (isolated review worktree with slot/ports/env), approve (by PR number or active worktree), and number-targeted merge/open directly from main with --json summaries and nav resolution."
+verify = "Integration tests with mock PrProvider verify pr list, pr checkout creating isolated slot worktree, pr approve by number and cwd, and pr merge by number from main (with and without local worktree)."
+covers = ["FR-3", "FR-13", "FR-15"]
+after = [1]
+hitl = false
+risk = "medium"
+
+[[entry]]
+id = 3
+type = "story"
+title = "CLI wiring, shell-hook pr checkout --cd, and documentation sync"
+description = "Wire PrAction::{List, Checkout, Approve} into cli/args.rs and main.rs, update shell-hook (bash/zsh/fish) for pr checkout --cd, and sync CHEATSHEET.md, docs/index.html, and skills/git-claw/SKILL.md."
+verify = "CLI parsing/help tests, live bash/fish shell-hook tests for pr checkout --cd, cargo fmt/clippy/test, and doc/emoji checks all pass."
+covers = ["FR-8", "FR-15"]
+after = [2]
+hitl = false
+risk = "low"

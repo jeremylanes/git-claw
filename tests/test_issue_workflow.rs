@@ -156,6 +156,51 @@ impl PrProvider for MockPrProvider {
     fn open_pr(&self, _repo_root: &Path, _branch: &str) -> Result<(), PrError> {
         Ok(())
     }
+
+    fn list_prs(
+        &self,
+        _repo_root: &Path,
+        _filter: &git_claw::infra::pr::PrListFilter<'_>,
+    ) -> Result<Vec<PrStatus>, PrError> {
+        Ok(vec![])
+    }
+
+    fn get_pr_by_number(&self, _repo_root: &Path, number: u64) -> Result<PrStatus, PrError> {
+        Err(PrError::CommandFailed {
+            command: format!("mock pr view {}", number),
+            message: "not found".to_string(),
+        })
+    }
+
+    fn approve_pr(
+        &self,
+        _repo_root: &Path,
+        _number: u64,
+        _comment: Option<&str>,
+    ) -> Result<(), PrError> {
+        Ok(())
+    }
+
+    fn open_pr_by_number(&self, _repo_root: &Path, _number: u64) -> Result<(), PrError> {
+        Ok(())
+    }
+
+    fn merge_pr_by_number(
+        &self,
+        _repo_root: &Path,
+        number: u64,
+        _strategy: git_claw::infra::pr::MergeStrategy,
+        _delete_remote: bool,
+    ) -> Result<PrInfo, PrError> {
+        Ok(PrInfo {
+            number,
+            url: format!("https://github.com/acme/demo/pull/{}", number),
+            branch: format!("pr/{}", number),
+            base: "main".to_string(),
+            state: PrState::Merged,
+            draft: false,
+        })
+    }
 }
 
 fn setup_repo_with_remote() -> (tempfile::TempDir, tempfile::TempDir, tempfile::TempDir) {

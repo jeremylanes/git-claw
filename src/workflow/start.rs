@@ -92,18 +92,6 @@ pub fn start_worktree_summary(
 
     let slot_id = allocate_lowest_slot(registry.occupied_ids());
 
-    // Fall back to framework port inference when .git-claw.toml declares no [ports]
-    let effective_base_ports = if config.ports.is_empty() {
-        crate::workflow::init::scan_framework_ports(&toplevel)
-    } else {
-        config.ports.clone()
-    };
-
-    // Filter out ports associated with shared services so client connections to shared containers are never broken
-    let shiftable_ports =
-        filter_shiftable_ports(&effective_base_ports, &config.docker.shared_services);
-    let effective_ports = calculate_effective_ports(&shiftable_ports, slot_id)?;
-
     // Create the Git worktree with the new branch
     create_worktree(
         &toplevel,
@@ -112,59 +100,15 @@ pub fn start_worktree_summary(
         config.main_branch(),
     )?;
 
-    // Propagate runtime environment files
-    let _ = propagate_environment_files(&toplevel, &worktree_path, &config.environment);
-
-    // Link shared cache directories (including .venv if configured or if env type is venv/uv)
-    let mut effective_cache = config.cache.clone();
-    if !options.isolated
-        && !effective_cache.directories.iter().any(|d| d == ".venv")
-        && (config.environment.r#type.as_deref() == Some("venv")
-            || config.environment.r#type.as_deref() == Some("uv"))
-        && toplevel.join(".venv").exists()
-    {
-        effective_cache.directories.push(".venv".to_string());
-    }
-
-    let _ = link_shared_cache_directories(
+    let (effective_ports, test_database) = initialize_worktree_environment(
         &toplevel,
-        &worktree_path,
-        &effective_cache,
-        options.isolated,
-    );
-
-    let compose_project = sanitize_compose_project_name(&repo_name, options.name, slot_id);
-
-    // Copy declared untracked files and update port variables in-place
-    let _ = copy_and_merge_untracked_files(
-        &toplevel,
-        &worktree_path,
-        &config.files.copy,
-        &shiftable_ports,
-        slot_id,
-        Some(&compose_project),
-    );
-
-    // Generate docker-compose.claw.override.yml if configured
-    let _ = generate_docker_compose_override(
-        &toplevel,
-        &worktree_path,
-        &config.docker,
-        Some(slot_id),
-        Some(&repo_name),
-    );
-
-    // Write .env.worktree
-    write_env_worktree(
         &worktree_path,
         &repo_name,
         options.name,
         slot_id,
-        &effective_ports,
-        Some(&config.environment),
+        options.isolated,
+        &config,
     )?;
-
-    let test_database = Some(format_slot_test_db_name(&repo_name, slot_id));
 
     // Record in registry and persist atomically
     let now = SystemTime::now()
@@ -181,33 +125,23 @@ pub fn start_worktree_summary(
         allocated_at: now.to_string(),
         issue_number: None,
         issue_title: None,
+        pr_number: None,
     });
     registry.save_atomic(&registry_path)?;
 
     // Drop lock before running hook
     drop(_lock);
 
-    // Prepare hook environment
-    let mut hook_env = BTreeMap::new();
-    hook_env.insert("CLAW_SLOT_ID".to_string(), slot_id.to_string());
-    hook_env.insert("CLAW_WORKTREE_NAME".to_string(), options.name.to_string());
-    hook_env.insert(
-        "CLAW_WORKTREE_PATH".to_string(),
-        worktree_path.to_string_lossy().to_string(),
-    );
-    for (k, v) in &effective_ports {
-        hook_env.insert(k.clone(), v.to_string());
-    }
-
-    // Run post_start hook if configured
-    let _ = run_post_start_hook_with_output(
-        config.hooks.post_start.as_deref(),
+    run_post_start_side_effects(
+        &toplevel,
         &worktree_path,
-        &hook_env,
+        options.name,
+        &branch_name,
+        slot_id,
+        &effective_ports,
+        &config,
         quiet_stdout,
     );
-
-    crate::infra::herdr::open_worktree_in_herdr_quiet(&toplevel, &branch_name, quiet_stdout);
 
     if !quiet_stdout {
         print_success(format!(
@@ -227,6 +161,107 @@ pub fn start_worktree_summary(
         ports: effective_ports,
         test_database,
     })
+}
+
+/// Initializes a newly created worktree with shifted ports, runtime environment files,
+/// shared cache symlinks, copied untracked files, Docker Compose override, and `.env.worktree`.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn initialize_worktree_environment(
+    toplevel: &Path,
+    worktree_path: &Path,
+    repo_name: &str,
+    name: &str,
+    slot_id: u32,
+    isolated: bool,
+    config: &Config,
+) -> Result<(BTreeMap<String, u16>, Option<String>), WorkflowError> {
+    let effective_base_ports = if config.ports.is_empty() {
+        crate::workflow::init::scan_framework_ports(toplevel)
+    } else {
+        config.ports.clone()
+    };
+
+    let shiftable_ports =
+        filter_shiftable_ports(&effective_base_ports, &config.docker.shared_services);
+    let effective_ports = calculate_effective_ports(&shiftable_ports, slot_id)?;
+
+    let _ = propagate_environment_files(toplevel, worktree_path, &config.environment);
+
+    let mut effective_cache = config.cache.clone();
+    if !isolated
+        && !effective_cache.directories.iter().any(|d| d == ".venv")
+        && (config.environment.r#type.as_deref() == Some("venv")
+            || config.environment.r#type.as_deref() == Some("uv"))
+        && toplevel.join(".venv").exists()
+    {
+        effective_cache.directories.push(".venv".to_string());
+    }
+
+    let _ = link_shared_cache_directories(toplevel, worktree_path, &effective_cache, isolated);
+
+    let compose_project = sanitize_compose_project_name(repo_name, name, slot_id);
+
+    let _ = copy_and_merge_untracked_files(
+        toplevel,
+        worktree_path,
+        &config.files.copy,
+        &shiftable_ports,
+        slot_id,
+        Some(&compose_project),
+    );
+
+    let _ = generate_docker_compose_override(
+        toplevel,
+        worktree_path,
+        &config.docker,
+        Some(slot_id),
+        Some(repo_name),
+    );
+
+    write_env_worktree(
+        worktree_path,
+        repo_name,
+        name,
+        slot_id,
+        &effective_ports,
+        Some(&config.environment),
+    )?;
+
+    let test_database = Some(format_slot_test_db_name(repo_name, slot_id));
+    Ok((effective_ports, test_database))
+}
+
+/// Runs `post_start` hook and optional Herdr pane opening after slot persistence.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn run_post_start_side_effects(
+    toplevel: &Path,
+    worktree_path: &Path,
+    name: &str,
+    branch_name: &str,
+    slot_id: u32,
+    effective_ports: &BTreeMap<String, u16>,
+    config: &Config,
+    quiet_stdout: bool,
+) {
+    let mut hook_env = BTreeMap::new();
+    hook_env.insert("CLAW_SLOT_ID".to_string(), slot_id.to_string());
+    hook_env.insert("CLAW_WORKTREE_NAME".to_string(), name.to_string());
+    hook_env.insert(
+        "CLAW_WORKTREE_PATH".to_string(),
+        worktree_path.to_string_lossy().to_string(),
+    );
+    for (k, v) in effective_ports {
+        hook_env.insert(k.clone(), v.to_string());
+    }
+
+    let _ = run_post_start_hook_with_output(
+        config.hooks.post_start.as_deref(),
+        worktree_path,
+        &hook_env,
+        quiet_stdout,
+    );
+
+    crate::infra::herdr::open_worktree_in_herdr_quiet(toplevel, branch_name, quiet_stdout);
 }
 
 /// Orchestrates starting a new worktree for `branch_type` and `name`.

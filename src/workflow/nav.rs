@@ -94,7 +94,11 @@ fn resolve_target_worktree_path(
                         .unwrap_or(target_name)
                         .parse::<u64>()
                         .ok()
-                        .and_then(|num| registry.find_by_issue(num))
+                        .and_then(|num| {
+                            registry
+                                .find_by_issue(num)
+                                .or_else(|| registry.find_by_pr(num))
+                        })
                 })
                 .ok_or_else(|| WorkflowError::WorktreeNotFound(target_name.to_string()))?;
             Ok(PathBuf::from(&slot.path))

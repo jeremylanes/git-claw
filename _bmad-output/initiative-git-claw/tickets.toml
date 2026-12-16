@@ -55,3 +55,10 @@ slug = "epic-issue-to-pr-workflow"
 title = "Issue-to-Worktree-to-PR Pipeline (list, view, start & auto Closes #id)"
 covers = ["FR-3", "FR-8", "FR-13", "FR-15"]
 after = [{ epic = 7, needs = "Forge PrProvider abstraction (gh/glab), pr create, and JSON summaries" }]
+
+[[epic]]
+id = 9
+slug = "epic-team-pr-review-workflow"
+title = "Collaborator PR Review Workflow (pr list, checkout, approve & merge by number)"
+covers = ["FR-3", "FR-8", "FR-13", "FR-15"]
+after = [{ epic = 8, needs = "PR/Issue provider abstractions, SlotRecord metadata, and shell hooks" }]

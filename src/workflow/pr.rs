@@ -4,28 +4,33 @@
 //! safety guards, worktree teardown, slot release, and `main` fast-forward updates.
 
 use crate::cli::output::{
-    print_pr_status_table, print_success, print_warning, PrCreateSummary, PrMergeSummary,
-    PrSkippedItem, PrStatusItem, PrStatusListSummary, PrSyncSummary, PrSyncedItem,
+    print_pr_list_table, print_pr_status_table, print_success, print_warning, PrApproveSummary,
+    PrCheckoutSummary, PrCreateSummary, PrListItem, PrListSummary, PrMergeSummary, PrSkippedItem,
+    PrStatusItem, PrStatusListSummary, PrSyncSummary, PrSyncedItem,
 };
+use crate::core::branch::validate_leaf_name;
 use crate::core::config::{CacheStrategy, Config};
+use crate::core::slot::allocate_lowest_slot;
 use crate::infra::git::{
     git_branch_exists, git_current_branch, git_delete_branch_force, git_delete_remote_branch,
-    git_get_remotes, git_head_oid, git_is_clean, git_is_worktree_dirty, git_pull_ff_only,
-    git_push_upstream, git_remote_branch_exists, git_remote_url, git_worktree_prune,
-    resolve_git_common_dir, resolve_primary_repo_root, resolve_repo_name,
+    git_fetch_refspec, git_get_remotes, git_head_oid, git_is_clean, git_is_worktree_dirty,
+    git_pull_ff_only, git_push_upstream, git_remote_branch_exists, git_remote_url,
+    git_worktree_prune, resolve_git_common_dir, resolve_primary_repo_root, resolve_repo_name,
 };
 use crate::infra::hook::{run_post_finish_hook_with_output, run_pre_pr_hook_with_output};
 use crate::infra::lock::SlotLock;
 use crate::infra::pr::{
-    detect_forge_kind, provider_for_forge, CreatePrRequest, MergePrRequest, MergeStrategy,
-    PrProvider, PrState,
+    detect_forge_kind, provider_for_forge, CreatePrRequest, ForgeKind, MergePrRequest,
+    MergeStrategy, PrListFilter, PrProvider, PrState, PrStatus,
 };
 use crate::infra::registry::{SlotRecord, SlotRegistry};
-use crate::infra::worktree::remove_worktree;
+use crate::infra::worktree::{create_worktree_from_existing_branch, remove_worktree};
 use crate::workflow::error::WorkflowError;
+use crate::workflow::start::{initialize_worktree_environment, run_post_start_side_effects};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 /// Options for creating (or reusing) a Pull Request from an active worktree.
 ///
@@ -146,8 +151,131 @@ pub struct PrMergeOptions<'a> {
     pub repo_root: Option<&'a Path>,
 }
 
+/// Options for listing repository Pull Requests / Merge Requests across all authors.
+///
+/// # Examples
+///
+/// ```
+/// use git_claw::workflow::pr::PrListOptions;
+///
+/// let opts = PrListOptions::default();
+/// assert_eq!(opts.state, "open");
+/// assert_eq!(opts.limit, 30);
+/// ```
+#[derive(Debug, Clone)]
+pub struct PrListOptions<'a> {
+    pub state: &'a str,
+    pub limit: u32,
+    pub remote: Option<&'a str>,
+    pub repo_root: Option<&'a Path>,
+}
+
+impl Default for PrListOptions<'_> {
+    fn default() -> Self {
+        Self {
+            state: "open",
+            limit: 30,
+            remote: None,
+            repo_root: None,
+        }
+    }
+}
+
+/// Options for checking out a teammate's Pull Request / Merge Request into an isolated review worktree.
+///
+/// # Examples
+///
+/// ```
+/// use git_claw::workflow::pr::PrCheckoutOptions;
+///
+/// let opts = PrCheckoutOptions {
+///     number: 21,
+///     name: None,
+///     isolated: false,
+///     remote: None,
+///     repo_root: None,
+/// };
+/// assert_eq!(opts.number, 21);
+/// ```
+#[derive(Debug, Clone)]
+pub struct PrCheckoutOptions<'a> {
+    pub number: u64,
+    pub name: Option<&'a str>,
+    pub isolated: bool,
+    pub remote: Option<&'a str>,
+    pub repo_root: Option<&'a Path>,
+}
+
+/// Options for approving a Pull Request / Merge Request by number or from an active worktree.
+///
+/// # Examples
+///
+/// ```
+/// use git_claw::workflow::pr::PrApproveOptions;
+///
+/// let opts = PrApproveOptions {
+///     name: Some("21"),
+///     comment: Some("LGTM"),
+///     ..Default::default()
+/// };
+/// assert_eq!(opts.name, Some("21"));
+/// ```
+#[derive(Debug, Clone, Default)]
+pub struct PrApproveOptions<'a> {
+    pub name: Option<&'a str>,
+    pub comment: Option<&'a str>,
+    pub remote: Option<&'a str>,
+    pub repo_root: Option<&'a Path>,
+}
+
+/// Parses a PR number argument formatted as `<num>` or `#<num>` into `Some(num)`.
+///
+/// # Examples
+///
+/// ```
+/// use git_claw::workflow::pr::parse_pr_number_arg;
+///
+/// assert_eq!(parse_pr_number_arg("21"), Some(21));
+/// assert_eq!(parse_pr_number_arg("#21"), Some(21));
+/// assert_eq!(parse_pr_number_arg("auth"), None);
+/// ```
+pub fn parse_pr_number_arg(raw: &str) -> Option<u64> {
+    raw.trim()
+        .strip_prefix('#')
+        .unwrap_or(raw.trim())
+        .parse::<u64>()
+        .ok()
+        .filter(|&n| n > 0)
+}
+
 fn is_spike_slot(slot: &SlotRecord) -> bool {
     slot.branch_type == "spike" || slot.branch.starts_with("spike/")
+}
+
+fn lookup_pr_for_slot(
+    provider: &dyn PrProvider,
+    toplevel: &Path,
+    slot: &SlotRecord,
+) -> Result<Option<PrStatus>, WorkflowError> {
+    if let Some(num) = slot.pr_number {
+        match provider.get_pr_by_number(toplevel, num) {
+            Ok(status) => Ok(Some(status)),
+            Err(crate::infra::error::PrError::CommandFailed { ref message, .. })
+                if {
+                    let lower = message.to_ascii_lowercase();
+                    lower.contains("not found")
+                        || lower.contains("no pull requests found")
+                        || lower.contains("could not resolve")
+                        || lower.contains("no merge request")
+                } =>
+            {
+                Ok(None)
+            }
+            Err(err) => Err(WorkflowError::Pr(err)),
+        }
+    } else {
+        Ok(provider.get_pr_status(toplevel, &slot.branch)?)
+    }
 }
 
 fn build_hook_env(slot: &SlotRecord) -> BTreeMap<String, String> {
@@ -538,7 +666,7 @@ pub fn pr_status_with_provider(
 
     let mut items = Vec::with_capacity(targets.len());
     for slot in targets {
-        let status = provider.get_pr_status(&toplevel, &slot.branch)?;
+        let status = lookup_pr_for_slot(provider, &toplevel, &slot)?;
         let item = match status {
             Some(st) => PrStatusItem {
                 name: slot.name,
@@ -632,8 +760,17 @@ pub fn pr_open_with_provider(
     let registry_path = common_dir.join("claw/slots.json");
     let registry = SlotRegistry::load_or_empty(&registry_path)?;
 
+    if let Some(num) = options.name.and_then(parse_pr_number_arg) {
+        provider.open_pr_by_number(&toplevel, num)?;
+        return Ok(());
+    }
+
     let slot = resolve_target_slot(&registry, options.name, options.repo_root)?;
-    provider.open_pr(&toplevel, &slot.branch)?;
+    if let Some(num) = slot.pr_number {
+        provider.open_pr_by_number(&toplevel, num)?;
+    } else {
+        provider.open_pr(&toplevel, &slot.branch)?;
+    }
     Ok(())
 }
 
@@ -1057,7 +1194,7 @@ pub fn pr_sync_with_provider(
     let mut skipped = Vec::new();
 
     for slot in targets {
-        let status = provider.get_pr_status(&toplevel, &slot.branch)?;
+        let status = lookup_pr_for_slot(provider, &toplevel, &slot)?;
         match status {
             Some(pr) if pr.state == PrState::Merged => {
                 let expected_sha = if pr.head_sha.is_empty() {
@@ -1232,7 +1369,91 @@ pub fn pr_merge_with_provider(
     let registry_path = common_dir.join("claw/slots.json");
     let registry = SlotRegistry::load_or_empty(&registry_path)?;
 
-    let slot = resolve_target_slot(&registry, options.name, options.repo_root)?.clone();
+    let local_slot: Option<SlotRecord> =
+        if let Some(num) = options.name.and_then(parse_pr_number_arg) {
+            if let Some(slot) = registry.find_by_pr(num) {
+                Some(slot.clone())
+            } else {
+                let pr = provider.get_pr_by_number(&toplevel, num)?;
+                if let Some(slot) = registry.slots.iter().find(|s| s.branch == pr.branch) {
+                    Some(slot.clone())
+                } else {
+                    if !matches!(pr.state, PrState::Open | PrState::Draft) {
+                        return Err(WorkflowError::ExecutionFailed(format!(
+                            "Pull request #{} is {} and cannot be merged",
+                            pr.number, pr.state
+                        )));
+                    }
+                    let merged = provider.merge_pr_by_number(
+                        &toplevel,
+                        num,
+                        options.strategy,
+                        !options.keep_remote,
+                    )?;
+                    let remote_opt = resolve_optional_remote(&toplevel, &config, options.remote);
+                    let mut remote_deleted = false;
+                    if !options.keep_remote && !merged.branch.is_empty() {
+                        if let Some(ref remote) = remote_opt {
+                            match git_remote_branch_exists(&toplevel, remote, &merged.branch) {
+                                Ok(true) => {
+                                    if let Err(e) =
+                                        git_delete_remote_branch(&toplevel, remote, &merged.branch)
+                                    {
+                                        print_warning(format!(
+                                            "Failed to delete remote branch '{}' from '{}': {}",
+                                            merged.branch, remote, e
+                                        ));
+                                    } else {
+                                        remote_deleted = true;
+                                    }
+                                }
+                                Ok(false) => {
+                                    remote_deleted = true;
+                                }
+                                Err(e) => {
+                                    print_warning(format!(
+                                        "Could not check remote branch '{}' on '{}': {}",
+                                        merged.branch, remote, e
+                                    ));
+                                }
+                            }
+                        }
+                    }
+                    let main_pulled = pull_main_branch_safely(
+                        &toplevel,
+                        &config,
+                        remote_opt.as_deref(),
+                        quiet_stdout,
+                    );
+                    let target_branch = if merged.base.is_empty() {
+                        config.main_branch().to_string()
+                    } else {
+                        merged.base
+                    };
+                    if !quiet_stdout {
+                        print_success(format!(
+                            "Merged PR #{} ('{}') on forge",
+                            merged.number, merged.branch
+                        ));
+                    }
+                    return Ok(PrMergeSummary {
+                        number: merged.number,
+                        url: merged.url,
+                        name: format!("pr-{}", merged.number),
+                        branch: merged.branch,
+                        target_branch,
+                        slot_id: None,
+                        primary_root: toplevel.to_string_lossy().to_string(),
+                        remote_deleted,
+                        main_pulled,
+                    });
+                }
+            }
+        } else {
+            Some(resolve_target_slot(&registry, options.name, options.repo_root)?.clone())
+        };
+
+    let slot = local_slot.expect("local slot resolved");
     if is_spike_slot(&slot) {
         return Err(WorkflowError::ExecutionFailed(format!(
             "Cannot merge spike worktree '{}' ('{}'); use `git claw spike drop {}` instead",
@@ -1248,7 +1469,7 @@ pub fn pr_merge_with_provider(
     // Enforce clean working tree guard BEFORE mutating remote PR state
     check_sync_safety_guards(&worktree_path, &slot, &config, None, options.force)?;
 
-    let pr = match provider.get_pr_status(&toplevel, &slot.branch)? {
+    let pr = match lookup_pr_for_slot(provider, &toplevel, &slot)? {
         Some(pr) if matches!(pr.state, PrState::Open | PrState::Draft) => pr,
         Some(pr) if pr.state == PrState::Merged => {
             return Err(WorkflowError::ExecutionFailed(format!(
@@ -1274,12 +1495,16 @@ pub fn pr_merge_with_provider(
     let expected_sha = (!pr.head_sha.trim().is_empty()).then_some(pr.head_sha.as_str());
     check_sync_safety_guards(&worktree_path, &slot, &config, expected_sha, options.force)?;
 
-    provider.merge_pr(&MergePrRequest {
-        repo_root: &toplevel,
-        branch: &slot.branch,
-        strategy: options.strategy,
-        delete_remote: !options.keep_remote,
-    })?;
+    if let Some(num) = slot.pr_number {
+        provider.merge_pr_by_number(&toplevel, num, options.strategy, !options.keep_remote)?;
+    } else {
+        provider.merge_pr(&MergePrRequest {
+            repo_root: &toplevel,
+            branch: &slot.branch,
+            strategy: options.strategy,
+            delete_remote: !options.keep_remote,
+        })?;
+    }
 
     let remote_opt = resolve_optional_remote(&toplevel, &config, options.remote);
     let remote_deleted = cleanup_merged_worktree(
@@ -1314,7 +1539,7 @@ pub fn pr_merge_with_provider(
         } else {
             pr.base
         },
-        slot_id: slot.id,
+        slot_id: Some(slot.id),
         primary_root: toplevel.to_string_lossy().to_string(),
         remote_deleted,
         main_pulled,
@@ -1351,4 +1576,426 @@ pub fn pr_merge(
     let (toplevel, _, config) = load_repo_context(options.repo_root)?;
     let provider = resolve_provider_for_repo(&toplevel, &config, options.remote)?;
     pr_merge_with_provider(options, provider.as_ref(), quiet_stdout)
+}
+
+/// Lists repository Pull Requests / Merge Requests across all authors via the injected `provider`.
+///
+/// Works even when zero local worktrees exist.
+///
+/// # Examples
+///
+/// ```no_run
+/// use std::path::Path;
+/// use git_claw::infra::pr::GhProvider;
+/// use git_claw::workflow::pr::{pr_list_with_provider, PrListOptions};
+///
+/// # fn run() -> Result<(), git_claw::workflow::WorkflowError> {
+/// let summary = pr_list_with_provider(
+///     PrListOptions {
+///         repo_root: Some(Path::new(".")),
+///         ..Default::default()
+///     },
+///     &GhProvider,
+///     true,
+/// )?;
+/// let _ = summary.pull_requests;
+/// # Ok(())
+/// # }
+/// ```
+pub fn pr_list_with_provider(
+    options: PrListOptions<'_>,
+    provider: &dyn PrProvider,
+    quiet_stdout: bool,
+) -> Result<PrListSummary, WorkflowError> {
+    let (toplevel, _, _) = load_repo_context(options.repo_root)?;
+    let filter = PrListFilter {
+        state: options.state,
+        limit: options.limit,
+    };
+    let prs = provider.list_prs(&toplevel, &filter)?;
+    let pull_requests: Vec<PrListItem> = prs
+        .into_iter()
+        .map(|st| PrListItem {
+            number: st.number,
+            title: st.title,
+            author: st.author,
+            branch: st.branch,
+            base: st.base,
+            state: st.state.to_string(),
+            review_decision: st.review_decision.to_string(),
+            checks_state: st.checks_state.to_string(),
+            url: st.url,
+        })
+        .collect();
+
+    if !quiet_stdout {
+        print_pr_list_table(&pull_requests);
+    }
+
+    Ok(PrListSummary { pull_requests })
+}
+
+/// Lists repository Pull Requests / Merge Requests using the auto-detected or configured forge provider.
+///
+/// # Examples
+///
+/// ```no_run
+/// use std::path::Path;
+/// use git_claw::workflow::pr::{pr_list, PrListOptions};
+///
+/// # fn run() -> Result<(), git_claw::workflow::WorkflowError> {
+/// let summary = pr_list(
+///     PrListOptions {
+///         repo_root: Some(Path::new(".")),
+///         ..Default::default()
+///     },
+///     true,
+/// )?;
+/// let _ = summary.pull_requests;
+/// # Ok(())
+/// # }
+/// ```
+pub fn pr_list(
+    options: PrListOptions<'_>,
+    quiet_stdout: bool,
+) -> Result<PrListSummary, WorkflowError> {
+    let (toplevel, _, config) = load_repo_context(options.repo_root)?;
+    let provider = resolve_provider_for_repo(&toplevel, &config, options.remote)?;
+    pr_list_with_provider(options, provider.as_ref(), quiet_stdout)
+}
+
+fn fetch_pr_branch_ref(
+    toplevel: &Path,
+    remote: &str,
+    forge_hint: Option<ForgeKind>,
+    pr_number: u64,
+    pr_branch: &str,
+    local_branch: &str,
+) -> Result<(), WorkflowError> {
+    let mut refspecs: Vec<String> = match forge_hint {
+        Some(ForgeKind::GitLab) => vec![format!(
+            "+refs/merge-requests/{}/head:refs/heads/{}",
+            pr_number, local_branch
+        )],
+        Some(ForgeKind::GitHub) => vec![format!(
+            "+refs/pull/{}/head:refs/heads/{}",
+            pr_number, local_branch
+        )],
+        None => vec![
+            format!("+refs/pull/{}/head:refs/heads/{}", pr_number, local_branch),
+            format!(
+                "+refs/merge-requests/{}/head:refs/heads/{}",
+                pr_number, local_branch
+            ),
+        ],
+    };
+
+    if !pr_branch.is_empty() {
+        refspecs.push(format!(
+            "+refs/heads/{}:refs/heads/{}",
+            pr_branch, local_branch
+        ));
+    }
+
+    let mut last_err = None;
+    for refspec in &refspecs {
+        match git_fetch_refspec(toplevel, remote, refspec) {
+            Ok(()) => return Ok(()),
+            Err(e) => last_err = Some(e),
+        }
+    }
+
+    Err(WorkflowError::Git(last_err.expect("at least one refspec")))
+}
+
+/// Checks out Pull Request / Merge Request `options.number` into a fully isolated review worktree
+/// via the injected `provider`.
+///
+/// # Examples
+///
+/// ```no_run
+/// use std::path::Path;
+/// use git_claw::infra::pr::GhProvider;
+/// use git_claw::workflow::pr::{pr_checkout_with_provider, PrCheckoutOptions};
+///
+/// # fn run() -> Result<(), git_claw::workflow::WorkflowError> {
+/// let summary = pr_checkout_with_provider(
+///     PrCheckoutOptions {
+///         number: 21,
+///         name: None,
+///         isolated: false,
+///         remote: None,
+///         repo_root: Some(Path::new(".")),
+///     },
+///     &GhProvider,
+///     true,
+/// )?;
+/// assert_eq!(summary.number, 21);
+/// # Ok(())
+/// # }
+/// ```
+pub fn pr_checkout_with_provider(
+    options: PrCheckoutOptions<'_>,
+    provider: &dyn PrProvider,
+    quiet_stdout: bool,
+) -> Result<PrCheckoutSummary, WorkflowError> {
+    let (toplevel, common_dir, config) = load_repo_context(options.repo_root)?;
+    let repo_name = resolve_repo_name(&toplevel);
+    let remote = resolve_remote_name(&toplevel, &config, options.remote)?;
+    let forge_hint = git_remote_url(&toplevel, &remote)
+        .ok()
+        .and_then(|url| detect_forge_kind(&url, config.pr_provider()).ok());
+
+    let pr = provider.get_pr_by_number(&toplevel, options.number)?;
+
+    let leaf_name = options
+        .name
+        .map(|s| s.to_string())
+        .unwrap_or_else(|| format!("pr-{}", pr.number));
+    validate_leaf_name(&leaf_name)?;
+
+    let raw_worktree_root = config.worktree_root(&repo_name);
+    let worktree_root = if Path::new(&raw_worktree_root).is_absolute() {
+        PathBuf::from(raw_worktree_root)
+    } else {
+        toplevel.join(raw_worktree_root)
+    };
+    let worktree_path = worktree_root.join(&leaf_name);
+
+    let lock_path = common_dir.join("claw/slots.lock");
+    let registry_path = common_dir.join("claw/slots.json");
+    let _lock = SlotLock::acquire(&lock_path)?;
+
+    let mut registry = SlotRegistry::load_or_empty(&registry_path)?;
+    let _ = registry.auto_gc(&registry_path, Some(&toplevel), true);
+
+    if let Some(existing) = registry.find_by_pr(pr.number) {
+        return Err(WorkflowError::ExecutionFailed(format!(
+            "PR #{} is already checked out in worktree '{}' (Slot {}); run `git claw cd {}` to enter it",
+            pr.number, existing.name, existing.id, existing.name
+        )));
+    }
+    if !pr.branch.is_empty() {
+        if let Some(existing) = registry.slots.iter().find(|s| s.branch == pr.branch) {
+            return Err(WorkflowError::ExecutionFailed(format!(
+                "Branch '{}' for PR #{} is already active in worktree '{}' (Slot {}); run `git claw cd {}` to enter it",
+                pr.branch, pr.number, existing.name, existing.id, existing.name
+            )));
+        }
+    }
+    if registry.find_by_name(&leaf_name).is_some() {
+        return Err(WorkflowError::DuplicateSlotName(leaf_name));
+    }
+
+    let primary_current_branch = git_current_branch(&toplevel).ok().flatten();
+    let local_branch = if !pr.branch.is_empty()
+        && pr.branch != config.main_branch()
+        && primary_current_branch.as_deref() != Some(pr.branch.as_str())
+        && !registry.slots.iter().any(|s| s.branch == pr.branch)
+    {
+        pr.branch.clone()
+    } else {
+        format!("pr/{}", pr.number)
+    };
+
+    fetch_pr_branch_ref(
+        &toplevel,
+        &remote,
+        forge_hint,
+        pr.number,
+        &pr.branch,
+        &local_branch,
+    )?;
+
+    let slot_id = allocate_lowest_slot(registry.occupied_ids());
+    create_worktree_from_existing_branch(&toplevel, &worktree_path, &local_branch)?;
+
+    let (effective_ports, test_database) = initialize_worktree_environment(
+        &toplevel,
+        &worktree_path,
+        &repo_name,
+        &leaf_name,
+        slot_id,
+        options.isolated,
+        &config,
+    )?;
+
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs();
+
+    registry.slots.push(SlotRecord {
+        id: slot_id,
+        name: leaf_name.clone(),
+        branch_type: "pr".to_string(),
+        branch: local_branch.clone(),
+        path: worktree_path.to_string_lossy().to_string(),
+        allocated_at: now.to_string(),
+        issue_number: None,
+        issue_title: None,
+        pr_number: Some(pr.number),
+    });
+    registry.save_atomic(&registry_path)?;
+    drop(_lock);
+
+    run_post_start_side_effects(
+        &toplevel,
+        &worktree_path,
+        &leaf_name,
+        &local_branch,
+        slot_id,
+        &effective_ports,
+        &config,
+        quiet_stdout,
+    );
+
+    if !quiet_stdout {
+        print_success(format!(
+            "Checked out PR #{} into worktree '{}' (Slot: {}, Branch: {}, Path: {})",
+            pr.number,
+            leaf_name,
+            slot_id,
+            local_branch,
+            worktree_path.display()
+        ));
+    }
+
+    Ok(PrCheckoutSummary {
+        number: pr.number,
+        title: pr.title,
+        author: pr.author,
+        url: pr.url,
+        slot_id,
+        name: leaf_name,
+        branch: local_branch,
+        path: worktree_path.to_string_lossy().to_string(),
+        ports: effective_ports,
+        test_database,
+    })
+}
+
+/// Checks out Pull Request / Merge Request `options.number` into an isolated review worktree
+/// using the auto-detected or configured forge provider.
+///
+/// # Examples
+///
+/// ```no_run
+/// use std::path::Path;
+/// use git_claw::workflow::pr::{pr_checkout, PrCheckoutOptions};
+///
+/// # fn run() -> Result<(), git_claw::workflow::WorkflowError> {
+/// let summary = pr_checkout(
+///     PrCheckoutOptions {
+///         number: 21,
+///         name: None,
+///         isolated: false,
+///         remote: None,
+///         repo_root: Some(Path::new(".")),
+///     },
+///     true,
+/// )?;
+/// assert_eq!(summary.number, 21);
+/// # Ok(())
+/// # }
+/// ```
+pub fn pr_checkout(
+    options: PrCheckoutOptions<'_>,
+    quiet_stdout: bool,
+) -> Result<PrCheckoutSummary, WorkflowError> {
+    let (toplevel, _, config) = load_repo_context(options.repo_root)?;
+    let provider = resolve_provider_for_repo(&toplevel, &config, options.remote)?;
+    pr_checkout_with_provider(options, provider.as_ref(), quiet_stdout)
+}
+
+/// Approves a Pull Request / Merge Request by number or from an active worktree via `provider`.
+///
+/// # Examples
+///
+/// ```no_run
+/// use std::path::Path;
+/// use git_claw::infra::pr::GhProvider;
+/// use git_claw::workflow::pr::{pr_approve_with_provider, PrApproveOptions};
+///
+/// # fn run() -> Result<(), git_claw::workflow::WorkflowError> {
+/// let summary = pr_approve_with_provider(
+///     PrApproveOptions {
+///         name: Some("21"),
+///         comment: Some("LGTM"),
+///         repo_root: Some(Path::new(".")),
+///         ..Default::default()
+///     },
+///     &GhProvider,
+///     true,
+/// )?;
+/// assert!(summary.approved);
+/// # Ok(())
+/// # }
+/// ```
+pub fn pr_approve_with_provider(
+    options: PrApproveOptions<'_>,
+    provider: &dyn PrProvider,
+    quiet_stdout: bool,
+) -> Result<PrApproveSummary, WorkflowError> {
+    let (toplevel, common_dir, _) = load_repo_context(options.repo_root)?;
+
+    let pr = if let Some(num) = options.name.and_then(parse_pr_number_arg) {
+        provider.get_pr_by_number(&toplevel, num)?
+    } else {
+        let registry_path = common_dir.join("claw/slots.json");
+        let registry = SlotRegistry::load_or_empty(&registry_path)?;
+        let slot = resolve_target_slot(&registry, options.name, options.repo_root)?;
+        match lookup_pr_for_slot(provider, &toplevel, slot)? {
+            Some(pr) => pr,
+            None => {
+                return Err(WorkflowError::ExecutionFailed(format!(
+                    "No pull request found for branch '{}'",
+                    slot.branch
+                )));
+            }
+        }
+    };
+
+    provider.approve_pr(&toplevel, pr.number, options.comment)?;
+
+    if !quiet_stdout {
+        print_success(format!("Approved PR #{} ({})", pr.number, pr.url));
+    }
+
+    Ok(PrApproveSummary {
+        number: pr.number,
+        url: pr.url,
+        branch: pr.branch,
+        approved: true,
+    })
+}
+
+/// Approves a Pull Request / Merge Request using the auto-detected or configured forge provider.
+///
+/// # Examples
+///
+/// ```no_run
+/// use std::path::Path;
+/// use git_claw::workflow::pr::{pr_approve, PrApproveOptions};
+///
+/// # fn run() -> Result<(), git_claw::workflow::WorkflowError> {
+/// let summary = pr_approve(
+///     PrApproveOptions {
+///         name: Some("21"),
+///         repo_root: Some(Path::new(".")),
+///         ..Default::default()
+///     },
+///     true,
+/// )?;
+/// assert!(summary.approved);
+/// # Ok(())
+/// # }
+/// ```
+pub fn pr_approve(
+    options: PrApproveOptions<'_>,
+    quiet_stdout: bool,
+) -> Result<PrApproveSummary, WorkflowError> {
+    let (toplevel, _, config) = load_repo_context(options.repo_root)?;
+    let provider = resolve_provider_for_repo(&toplevel, &config, options.remote)?;
+    pr_approve_with_provider(options, provider.as_ref(), quiet_stdout)
 }

@@ -161,12 +161,15 @@ Delegates to authenticated `gh` (GitHub) or `glab` (GitLab) CLIs auto-detected f
 
 | Action | Description | Command |
 |---|---|---|
+| **List repo PRs** | Lists Pull Requests / Merge Requests across all authors (works with 0 local worktrees) | `git claw pr list [--state open\|closed\|merged\|all] [--limit 30] [--remote <r>] [--json]` |
+| **Checkout PR to review** | Fetches PR/MR ref into a fully isolated review worktree (slot, shifted ports, `.env.worktree`, `pr_number`) | `git claw pr checkout <number> [--name <slug>] [--isolated] [--cd] [--remote <r>] [--json]` |
+| **Approve PR** | Approves a PR/MR by number (`21` or `#21`) or from the active/named worktree | `git claw pr approve [<num\|name>] [-c\|--comment "LGTM"] [--remote <r>] [--json]` |
 | **Create PR (idempotent)** | Runs `[hooks].pre_pr`, auto-pushes branch, creates or reuses open PR (auto-links `Closes #<id>` and defaults title on issue-linked worktrees) | `git claw pr create [--draft] [-t "Title"] [-b "Body"] [--base main] [--web]` |
 | **Inspect PR status** | Read-only PR state, review decision, CI checks, mergeability, and URL | `git claw pr status` / `git claw pr status --all` |
 | **Sync merged PR** | Verifies clean tree and HEAD SHA, removes worktree/branch, frees slot, runs `post_finish`, pulls `main --ff-only` | `git claw pr sync` / `git claw pr sync --all [-k\|--keep-remote] [--force]` |
-| **Merge PR & cleanup** | Merges on forge and chains into full teardown and `main` pull | `git claw pr merge [--squash\|--rebase\|--merge] [-k\|--keep-remote] [--force]` |
-| **Open in browser** | Opens the active or named worktree PR/MR in the web browser | `git claw pr open [name]` |
-| **Machine-readable JSON** | Emits single-document JSON for `create`, `status`, `sync`, and `merge` | `git claw pr status --all --json` |
+| **Merge PR & cleanup** | Merges on forge by worktree name or PR number (`21` / `#21`), cleaning up local worktree if present and pulling `main` | `git claw pr merge [<num\|name>] [--squash\|--rebase\|--merge] [-k\|--keep-remote] [--force]` |
+| **Open in browser** | Opens the active/named worktree PR/MR or a PR number (`21` / `#21`) in the web browser | `git claw pr open [<num\|name>]` |
+| **Machine-readable JSON** | Emits single-document JSON for `list`, `checkout`, `approve`, `create`, `status`, `sync`, and `merge` | `git claw pr list --json` |
 
 ---
 
@@ -260,15 +263,18 @@ Synchronizes `Cargo.toml` (`Cargo.lock` via `cargo check`) and `pyproject.toml` 
 | `git claw spike start <name> [--isolated] [--cd] [--json]` | Create disposable experiment worktree |
 | `git claw spike drop <name> [--json]` | Discard spike worktree and branch without merging |
 | `git claw publish [<name>] [--remote <r>] [--json]` | Push worktree branch to remote with upstream tracking |
+| `git claw pr list [--state open\|closed\|merged\|all] [--limit <n>] [--remote <r>] [--json]` | List repository PRs/MRs across all authors (read-only) |
+| `git claw pr checkout <number> [--name <slug>] [--isolated] [--cd] [--remote <r>] [--json]` | Fetch a PR/MR into an isolated review worktree |
+| `git claw pr approve [<num\|name>] [-c\|--comment <msg>] [--remote <r>] [--json]` | Approve a PR/MR by number or active/named worktree |
 | `git claw pr create [<name>] [-t\|--title <t>] [-b\|--body <b>] [--draft] [--base <br>] [--remote <r>] [--web] [--force] [--json]` | Push branch and create/reuse PR or MR (aliases: `pull-request`, `mr`) |
 | `git claw pr status [<name>] [-a\|--all] [--remote <r>] [--json]` | Read-only inspection of PR state, reviews, CI checks, and mergeability |
 | `git claw pr sync [<name>] [-a\|--all] [--remote <r>] [-k\|--keep-remote] [--force] [--json]` | Clean up merged PR worktrees, release slots, run `post_finish`, pull `main` |
-| `git claw pr merge [<name>] [--squash\|--rebase\|--merge] [--remote <r>] [-k\|--keep-remote] [--force] [--json]` | Merge PR on forge and clean up worktree atomically |
-| `git claw pr open [<name>] [--remote <r>]` | Open PR/MR in web browser |
+| `git claw pr merge [<num\|name>] [--squash\|--rebase\|--merge] [--remote <r>] [-k\|--keep-remote] [--force] [--json]` | Merge PR on forge (cleaning up local worktree if present and pulling `main`) |
+| `git claw pr open [<num\|name>] [--remote <r>]` | Open PR/MR by worktree name or PR number in web browser |
 | `git claw finish [<name>] [--force] [-k\|--keep-remote] [--json]` | Run hooks, merge into `main`, delete branch, and cleanup |
-| `git claw open [<name>]` | Open worktree directory in configured editor (accepts name, branch, or `#<issue>`) |
+| `git claw open [<name>]` | Open worktree directory in configured editor (accepts name, branch, `#<issue>`, or `#<pr>`) |
 | `git claw run [<name>] <cmd...>` | Execute command inside worktree with `.env.worktree` |
-| `git claw cd [<name>]` | Output worktree path for shell navigation (accepts name, branch, or `#<issue>`) |
+| `git claw cd [<name>]` | Output worktree path for shell navigation (accepts name, branch, `#<issue>`, or `#<pr>`) |
 | `git claw tag [<version>]` | Commitizen auto bump or explicit release tag |
 | `git claw shell-hook [bash\|zsh\|fish]` | Emit shell auto-cd integration script |
 | `git claw completion <shell>` | Output shell completion script |

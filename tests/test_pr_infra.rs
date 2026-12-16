@@ -523,3 +523,89 @@ fn test_slugify_issue_title_and_leaf_validation() {
     assert!(!long_title.ends_with('-'));
     assert!(validate_leaf_name(&long_title).is_ok());
 }
+
+#[test]
+fn test_pr_list_filter_default() {
+    let filter = git_claw::infra::pr::PrListFilter::default();
+    assert_eq!(filter.state, "open");
+    assert_eq!(filter.limit, 30);
+}
+
+#[test]
+fn test_parse_gh_pr_view_and_list_all_with_title_and_author() {
+    let raw_list = r#"[
+        {
+            "number": 21,
+            "url": "https://github.com/acme/repo/pull/21",
+            "title": "Add team PR review workflow",
+            "headRefName": "feature/team-review",
+            "baseRefName": "main",
+            "state": "OPEN",
+            "isDraft": false,
+            "reviewDecision": "APPROVED",
+            "mergeable": "MERGEABLE",
+            "headRefOid": "abc123",
+            "statusCheckRollup": [{"conclusion": "SUCCESS"}],
+            "author": {"login": "alice"}
+        },
+        {
+            "number": 22,
+            "url": "https://github.com/acme/repo/pull/22",
+            "title": null,
+            "headRefName": "feature/wip",
+            "baseRefName": "main",
+            "state": "OPEN",
+            "isDraft": true,
+            "author": null
+        }
+    ]"#;
+
+    let all =
+        git_claw::infra::pr::parse_gh_pr_list_all_json(raw_list).expect("parses gh pr list all");
+    assert_eq!(all.len(), 2);
+    assert_eq!(all[0].number, 21);
+    assert_eq!(all[0].title, "Add team PR review workflow");
+    assert_eq!(all[0].author, "alice");
+    assert_eq!(all[1].number, 22);
+    assert_eq!(all[1].title, "");
+    assert_eq!(all[1].author, "");
+}
+
+#[test]
+fn test_parse_glab_mr_view_and_list_all_with_title_and_author() {
+    let raw_list = r#"[
+        {
+            "iid": 31,
+            "web_url": "https://gitlab.com/acme/repo/-/merge_requests/31",
+            "title": "Refactor auth middleware",
+            "source_branch": "feature/auth-refactor",
+            "target_branch": "main",
+            "state": "opened",
+            "draft": false,
+            "has_conflicts": false,
+            "sha": "def456",
+            "approved": true,
+            "head_pipeline": {"status": "success"},
+            "author": {"username": "bob"}
+        },
+        {
+            "iid": 32,
+            "web_url": "https://gitlab.com/acme/repo/-/merge_requests/32",
+            "title": null,
+            "source_branch": "feature/null-author",
+            "target_branch": "main",
+            "state": "opened",
+            "author": null
+        }
+    ]"#;
+
+    let all = git_claw::infra::pr::parse_glab_mr_list_all_json(raw_list)
+        .expect("parses glab mr list all");
+    assert_eq!(all.len(), 2);
+    assert_eq!(all[0].number, 31);
+    assert_eq!(all[0].title, "Refactor auth middleware");
+    assert_eq!(all[0].author, "bob");
+    assert_eq!(all[1].number, 32);
+    assert_eq!(all[1].title, "");
+    assert_eq!(all[1].author, "");
+}

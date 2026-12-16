@@ -27,6 +27,7 @@ fn test_save_atomic_and_reload() {
         allocated_at: "1000".to_string(),
         issue_number: None,
         issue_title: None,
+        pr_number: None,
     });
 
     registry
@@ -59,6 +60,7 @@ fn test_auto_gc_purges_deleted_worktrees() {
         allocated_at: "1000".to_string(),
         issue_number: None,
         issue_title: None,
+        pr_number: None,
     });
     registry.slots.push(SlotRecord {
         id: 2,
@@ -69,6 +71,7 @@ fn test_auto_gc_purges_deleted_worktrees() {
         allocated_at: "1000".to_string(),
         issue_number: None,
         issue_title: None,
+        pr_number: None,
     });
 
     // Run auto-gc without grace period
@@ -129,6 +132,7 @@ fn test_slot_record_issue_metadata_roundtrip_and_omits_none() {
         allocated_at: "1000".to_string(),
         issue_number: None,
         issue_title: None,
+        pr_number: None,
     });
     registry.slots.push(SlotRecord {
         id: 2,
@@ -139,6 +143,7 @@ fn test_slot_record_issue_metadata_roundtrip_and_omits_none() {
         allocated_at: "1001".to_string(),
         issue_number: Some(42),
         issue_title: Some("Fix login crash".to_string()),
+        pr_number: None,
     });
 
     registry.save_atomic(&registry_path).expect("saves atomic");
@@ -154,4 +159,44 @@ fn test_slot_record_issue_metadata_roundtrip_and_omits_none() {
     let loaded = SlotRegistry::load_or_empty(&registry_path).expect("reloads registry");
     assert_eq!(loaded.find_by_issue(42).unwrap().id, 2);
     assert!(loaded.find_by_issue(999).is_none());
+}
+
+#[test]
+fn test_slot_record_pr_number_roundtrip_and_find_by_pr() {
+    let dir = tempdir().expect("tempdir");
+    let registry_path = dir.path().join("claw/slots.json");
+
+    let mut registry = SlotRegistry::empty();
+    registry.slots.push(SlotRecord {
+        id: 1,
+        name: "plain".to_string(),
+        branch_type: "feature".to_string(),
+        branch: "feature/plain".to_string(),
+        path: "/tmp/plain".to_string(),
+        allocated_at: "1000".to_string(),
+        issue_number: None,
+        issue_title: None,
+        pr_number: None,
+    });
+    registry.slots.push(SlotRecord {
+        id: 2,
+        name: "pr-21".to_string(),
+        branch_type: "pr".to_string(),
+        branch: "feature/teammate-fix".to_string(),
+        path: "/tmp/pr-21".to_string(),
+        allocated_at: "1001".to_string(),
+        issue_number: None,
+        issue_title: None,
+        pr_number: Some(21),
+    });
+
+    registry.save_atomic(&registry_path).expect("saves atomic");
+    let raw = fs::read_to_string(&registry_path).expect("reads raw json");
+    let parsed: serde_json::Value = serde_json::from_str(&raw).expect("valid json");
+    assert!(parsed["slots"][0].get("pr_number").is_none());
+    assert_eq!(parsed["slots"][1]["pr_number"], 21);
+
+    let loaded = SlotRegistry::load_or_empty(&registry_path).expect("reloads registry");
+    assert_eq!(loaded.find_by_pr(21).unwrap().id, 2);
+    assert!(loaded.find_by_pr(999).is_none());
 }

@@ -198,6 +198,8 @@ pub struct PrInfo {
 /// let status = PrStatus {
 ///     number: 7,
 ///     url: "https://github.com/acme/repo/pull/7".to_string(),
+///     title: "Add login".to_string(),
+///     author: "alice".to_string(),
 ///     branch: "feature/login".to_string(),
 ///     base: "main".to_string(),
 ///     state: PrState::Open,
@@ -212,6 +214,8 @@ pub struct PrInfo {
 pub struct PrStatus {
     pub number: u64,
     pub url: String,
+    pub title: String,
+    pub author: String,
     pub branch: String,
     pub base: String,
     pub state: PrState,
@@ -219,6 +223,32 @@ pub struct PrStatus {
     pub checks_state: ChecksState,
     pub mergeable: MergeableState,
     pub head_sha: String,
+}
+
+/// Filtering options for listing repository Pull Requests / Merge Requests via [`PrProvider::list_prs`].
+///
+/// # Examples
+///
+/// ```
+/// use git_claw::infra::pr::PrListFilter;
+///
+/// let filter = PrListFilter::default();
+/// assert_eq!(filter.state, "open");
+/// assert_eq!(filter.limit, 30);
+/// ```
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PrListFilter<'a> {
+    pub state: &'a str,
+    pub limit: u32,
+}
+
+impl Default for PrListFilter<'_> {
+    fn default() -> Self {
+        Self {
+            state: "open",
+            limit: 30,
+        }
+    }
 }
 
 /// Parameters for creating a Pull Request or Merge Request via [`PrProvider::create_pr`].
@@ -295,6 +325,36 @@ pub trait PrProvider {
 
     /// Opens the PR/MR associated with `branch` in the user's browser.
     fn open_pr(&self, repo_root: &Path, branch: &str) -> Result<(), PrError>;
+
+    /// Lists Pull Requests / Merge Requests matching `filter` for the repository at `repo_root`.
+    fn list_prs(
+        &self,
+        repo_root: &Path,
+        filter: &PrListFilter<'_>,
+    ) -> Result<Vec<PrStatus>, PrError>;
+
+    /// Fetches live status metadata for Pull Request / Merge Request `number`.
+    fn get_pr_by_number(&self, repo_root: &Path, number: u64) -> Result<PrStatus, PrError>;
+
+    /// Approves Pull Request / Merge Request `number`, optionally attaching a review `comment`.
+    fn approve_pr(
+        &self,
+        repo_root: &Path,
+        number: u64,
+        comment: Option<&str>,
+    ) -> Result<(), PrError>;
+
+    /// Opens Pull Request / Merge Request `number` in the user's web browser.
+    fn open_pr_by_number(&self, repo_root: &Path, number: u64) -> Result<(), PrError>;
+
+    /// Merges Pull Request / Merge Request `number` on the forge using `strategy`.
+    fn merge_pr_by_number(
+        &self,
+        repo_root: &Path,
+        number: u64,
+        strategy: MergeStrategy,
+        delete_remote: bool,
+    ) -> Result<PrInfo, PrError>;
 }
 
 /// Detects the forge kind from a Git remote URL or an explicit configuration override.
@@ -358,10 +418,20 @@ pub fn provider_for_forge(kind: ForgeKind) -> Box<dyn PrProvider> {
 }
 
 #[derive(Debug, Deserialize)]
+struct GhAuthor {
+    #[serde(default)]
+    login: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct GhPrViewJson {
     number: u64,
     url: String,
+    #[serde(default)]
+    title: Option<String>,
+    #[serde(default)]
+    author: Option<GhAuthor>,
     #[serde(default)]
     head_ref_name: Option<String>,
     #[serde(default)]
@@ -492,6 +562,8 @@ fn gh_view_to_status(parsed: GhPrViewJson) -> Result<PrStatus, PrError> {
     Ok(PrStatus {
         number: parsed.number,
         url: parsed.url,
+        title: parsed.title.unwrap_or_default(),
+        author: parsed.author.and_then(|a| a.login).unwrap_or_default(),
         branch: parsed.head_ref_name.unwrap_or_default(),
         base: parsed.base_ref_name.unwrap_or_default(),
         state,
@@ -532,6 +604,31 @@ pub fn parse_gh_pr_view_json(raw: &str) -> Result<PrStatus, PrError> {
     gh_view_to_status(parsed)
 }
 
+/// Parses JSON array output from `gh pr list --json ...` into all normalized [`PrStatus`] records.
+///
+/// # Examples
+///
+/// ```
+/// use git_claw::infra::pr::parse_gh_pr_list_all_json;
+///
+/// let json = r#"[
+///     {"number": 21, "url": "https://github.com/a/b/pull/21", "title": "Fix", "author": {"login": "alice"}, "headRefName": "fix/x", "baseRefName": "main", "state": "OPEN"}
+/// ]"#;
+/// let statuses = parse_gh_pr_list_all_json(json).unwrap();
+/// assert_eq!(statuses.len(), 1);
+/// assert_eq!(statuses[0].author, "alice");
+/// ```
+pub fn parse_gh_pr_list_all_json(raw: &str) -> Result<Vec<PrStatus>, PrError> {
+    let items: Vec<GhPrViewJson> = serde_json::from_str(raw).map_err(|e| PrError::ParseError {
+        message: e.to_string(),
+    })?;
+    let mut statuses = Vec::with_capacity(items.len());
+    for item in items {
+        statuses.push(gh_view_to_status(item)?);
+    }
+    Ok(statuses)
+}
+
 /// Parses JSON array output from `gh pr list --head <branch> --state all --json ...`,
 /// selecting the most relevant PR (`Open`/`Draft` > `Merged` > `Closed`, then highest number).
 ///
@@ -549,14 +646,7 @@ pub fn parse_gh_pr_view_json(raw: &str) -> Result<PrStatus, PrError> {
 /// assert_eq!(status.state, PrState::Merged);
 /// ```
 pub fn parse_gh_pr_list_json(raw: &str) -> Result<Option<PrStatus>, PrError> {
-    let items: Vec<GhPrViewJson> = serde_json::from_str(raw).map_err(|e| PrError::ParseError {
-        message: e.to_string(),
-    })?;
-    let mut statuses = Vec::with_capacity(items.len());
-    for item in items {
-        statuses.push(gh_view_to_status(item)?);
-    }
-    Ok(select_best_pr_status(statuses))
+    Ok(select_best_pr_status(parse_gh_pr_list_all_json(raw)?))
 }
 
 #[derive(Debug, Deserialize)]
@@ -572,9 +662,19 @@ struct GlabDiffRefs {
 }
 
 #[derive(Debug, Deserialize)]
+struct GlabAuthor {
+    #[serde(default)]
+    username: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
 struct GlabMrViewJson {
     iid: u64,
     web_url: String,
+    #[serde(default)]
+    title: Option<String>,
+    #[serde(default)]
+    author: Option<GlabAuthor>,
     #[serde(default)]
     source_branch: Option<String>,
     #[serde(default)]
@@ -653,6 +753,8 @@ fn glab_view_to_status(parsed: GlabMrViewJson) -> Result<PrStatus, PrError> {
     Ok(PrStatus {
         number: parsed.iid,
         url: parsed.web_url,
+        title: parsed.title.unwrap_or_default(),
+        author: parsed.author.and_then(|a| a.username).unwrap_or_default(),
         branch: parsed.source_branch.unwrap_or_default(),
         base: parsed.target_branch.unwrap_or_default(),
         state,
@@ -691,6 +793,32 @@ pub fn parse_glab_mr_view_json(raw: &str) -> Result<PrStatus, PrError> {
     glab_view_to_status(parsed)
 }
 
+/// Parses JSON array output from `glab mr list --output json` into all normalized [`PrStatus`] records.
+///
+/// # Examples
+///
+/// ```
+/// use git_claw::infra::pr::parse_glab_mr_list_all_json;
+///
+/// let json = r#"[
+///     {"iid": 3, "web_url": "https://gitlab.com/a/b/-/merge_requests/3", "title": "Fix", "author": {"username": "bob"}, "source_branch": "feature/y", "target_branch": "main", "state": "opened"}
+/// ]"#;
+/// let statuses = parse_glab_mr_list_all_json(json).unwrap();
+/// assert_eq!(statuses.len(), 1);
+/// assert_eq!(statuses[0].author, "bob");
+/// ```
+pub fn parse_glab_mr_list_all_json(raw: &str) -> Result<Vec<PrStatus>, PrError> {
+    let items: Vec<GlabMrViewJson> =
+        serde_json::from_str(raw).map_err(|e| PrError::ParseError {
+            message: e.to_string(),
+        })?;
+    let mut statuses = Vec::with_capacity(items.len());
+    for item in items {
+        statuses.push(glab_view_to_status(item)?);
+    }
+    Ok(statuses)
+}
+
 /// Parses JSON array output from `glab mr list --source-branch <branch> --all --output json`,
 /// selecting the most relevant MR (`Open`/`Draft` > `Merged` > `Closed`, then highest `iid`).
 ///
@@ -707,15 +835,7 @@ pub fn parse_glab_mr_view_json(raw: &str) -> Result<PrStatus, PrError> {
 /// assert_eq!(status.state, PrState::Merged);
 /// ```
 pub fn parse_glab_mr_list_json(raw: &str) -> Result<Option<PrStatus>, PrError> {
-    let items: Vec<GlabMrViewJson> =
-        serde_json::from_str(raw).map_err(|e| PrError::ParseError {
-            message: e.to_string(),
-        })?;
-    let mut statuses = Vec::with_capacity(items.len());
-    for item in items {
-        statuses.push(glab_view_to_status(item)?);
-    }
-    Ok(select_best_pr_status(statuses))
+    Ok(select_best_pr_status(parse_glab_mr_list_all_json(raw)?))
 }
 
 fn run_cli(
@@ -796,7 +916,22 @@ pub struct GhProvider;
 
 const GH_INSTALL_HINT: &str =
     "Install GitHub CLI from https://cli.github.com and run `gh auth login`.";
-const GH_VIEW_FIELDS: &str = "number,url,headRefName,baseRefName,state,isDraft,reviewDecision,mergeable,statusCheckRollup,headRefOid";
+const GH_VIEW_FIELDS: &str = "number,url,title,headRefName,baseRefName,state,isDraft,reviewDecision,mergeable,statusCheckRollup,headRefOid,author";
+
+fn gh_merge_target(repo_root: &Path, target: &str, strategy: MergeStrategy) -> Result<(), PrError> {
+    let strategy_flag = match strategy {
+        MergeStrategy::Merge => "--merge",
+        MergeStrategy::Squash => "--squash",
+        MergeStrategy::Rebase => "--rebase",
+    };
+    let args = ["pr", "merge", target, strategy_flag];
+    let output = run_cli("gh", GH_INSTALL_HINT, repo_root, &args)?;
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        return Err(classify_cli_error("gh", &args, &stderr));
+    }
+    Ok(())
+}
 
 impl PrProvider for GhProvider {
     fn create_pr(&self, req: &CreatePrRequest<'_>) -> Result<PrInfo, PrError> {
@@ -897,18 +1032,7 @@ impl PrProvider for GhProvider {
     }
 
     fn merge_pr(&self, req: &MergePrRequest<'_>) -> Result<(), PrError> {
-        let strategy_flag = match req.strategy {
-            MergeStrategy::Merge => "--merge",
-            MergeStrategy::Squash => "--squash",
-            MergeStrategy::Rebase => "--rebase",
-        };
-        let args = ["pr", "merge", req.branch, strategy_flag];
-        let output = run_cli("gh", GH_INSTALL_HINT, req.repo_root, &args)?;
-        if !output.status.success() {
-            let stderr = String::from_utf8_lossy(&output.stderr);
-            return Err(classify_cli_error("gh", &args, &stderr));
-        }
-        Ok(())
+        gh_merge_target(req.repo_root, req.branch, req.strategy)
     }
 
     fn open_pr(&self, repo_root: &Path, branch: &str) -> Result<(), PrError> {
@@ -919,6 +1043,100 @@ impl PrProvider for GhProvider {
             return Err(classify_cli_error("gh", &args, &stderr));
         }
         Ok(())
+    }
+
+    fn list_prs(
+        &self,
+        repo_root: &Path,
+        filter: &PrListFilter<'_>,
+    ) -> Result<Vec<PrStatus>, PrError> {
+        let limit = if filter.limit == 0 { 30 } else { filter.limit };
+        let limit_str = limit.to_string();
+        let state = if filter.state.is_empty() {
+            "open"
+        } else {
+            filter.state
+        };
+        let args = [
+            "pr",
+            "list",
+            "--state",
+            state,
+            "--limit",
+            &limit_str,
+            "--json",
+            GH_VIEW_FIELDS,
+        ];
+        let output = run_cli("gh", GH_INSTALL_HINT, repo_root, &args)?;
+        if !output.status.success() {
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            return Err(classify_cli_error("gh", &args, &stderr));
+        }
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        parse_gh_pr_list_all_json(&stdout)
+    }
+
+    fn get_pr_by_number(&self, repo_root: &Path, number: u64) -> Result<PrStatus, PrError> {
+        let num_str = number.to_string();
+        let args = ["pr", "view", &num_str, "--json", GH_VIEW_FIELDS];
+        let output = run_cli("gh", GH_INSTALL_HINT, repo_root, &args)?;
+        if !output.status.success() {
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            return Err(classify_cli_error("gh", &args, &stderr));
+        }
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        parse_gh_pr_view_json(&stdout)
+    }
+
+    fn approve_pr(
+        &self,
+        repo_root: &Path,
+        number: u64,
+        comment: Option<&str>,
+    ) -> Result<(), PrError> {
+        let num_str = number.to_string();
+        let mut args: Vec<&str> = vec!["pr", "review", &num_str, "--approve"];
+        if let Some(body) = comment {
+            args.push("--body");
+            args.push(body);
+        }
+        let output = run_cli("gh", GH_INSTALL_HINT, repo_root, &args)?;
+        if !output.status.success() {
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            return Err(classify_cli_error("gh", &args, &stderr));
+        }
+        Ok(())
+    }
+
+    fn open_pr_by_number(&self, repo_root: &Path, number: u64) -> Result<(), PrError> {
+        let num_str = number.to_string();
+        let args = ["pr", "view", &num_str, "--web"];
+        let output = run_cli("gh", GH_INSTALL_HINT, repo_root, &args)?;
+        if !output.status.success() {
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            return Err(classify_cli_error("gh", &args, &stderr));
+        }
+        Ok(())
+    }
+
+    fn merge_pr_by_number(
+        &self,
+        repo_root: &Path,
+        number: u64,
+        strategy: MergeStrategy,
+        _delete_remote: bool,
+    ) -> Result<PrInfo, PrError> {
+        let status = self.get_pr_by_number(repo_root, number)?;
+        let num_str = number.to_string();
+        gh_merge_target(repo_root, &num_str, strategy)?;
+        Ok(PrInfo {
+            number: status.number,
+            url: status.url,
+            branch: status.branch,
+            base: status.base,
+            state: PrState::Merged,
+            draft: false,
+        })
     }
 }
 
@@ -937,6 +1155,29 @@ pub struct GlabProvider;
 
 const GLAB_INSTALL_HINT: &str =
     "Install GitLab CLI from https://gitlab.com/gitlab-org/cli and run `glab auth login`.";
+
+fn glab_merge_target(
+    repo_root: &Path,
+    target: &str,
+    strategy: MergeStrategy,
+    delete_remote: bool,
+) -> Result<(), PrError> {
+    let mut args = vec!["mr", "merge", target, "--yes"];
+    match strategy {
+        MergeStrategy::Merge => {}
+        MergeStrategy::Squash => args.push("--squash"),
+        MergeStrategy::Rebase => args.push("--rebase"),
+    }
+    if !delete_remote {
+        args.push("--remove-source-branch=false");
+    }
+    let output = run_cli("glab", GLAB_INSTALL_HINT, repo_root, &args)?;
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        return Err(classify_cli_error("glab", &args, &stderr));
+    }
+    Ok(())
+}
 
 impl PrProvider for GlabProvider {
     fn create_pr(&self, req: &CreatePrRequest<'_>) -> Result<PrInfo, PrError> {
@@ -1042,21 +1283,7 @@ impl PrProvider for GlabProvider {
     }
 
     fn merge_pr(&self, req: &MergePrRequest<'_>) -> Result<(), PrError> {
-        let mut args = vec!["mr", "merge", req.branch, "--yes"];
-        match req.strategy {
-            MergeStrategy::Merge => {}
-            MergeStrategy::Squash => args.push("--squash"),
-            MergeStrategy::Rebase => args.push("--rebase"),
-        }
-        if !req.delete_remote {
-            args.push("--remove-source-branch=false");
-        }
-        let output = run_cli("glab", GLAB_INSTALL_HINT, req.repo_root, &args)?;
-        if !output.status.success() {
-            let stderr = String::from_utf8_lossy(&output.stderr);
-            return Err(classify_cli_error("glab", &args, &stderr));
-        }
-        Ok(())
+        glab_merge_target(req.repo_root, req.branch, req.strategy, req.delete_remote)
     }
 
     fn open_pr(&self, repo_root: &Path, branch: &str) -> Result<(), PrError> {
@@ -1067,6 +1294,96 @@ impl PrProvider for GlabProvider {
             return Err(classify_cli_error("glab", &args, &stderr));
         }
         Ok(())
+    }
+
+    fn list_prs(
+        &self,
+        repo_root: &Path,
+        filter: &PrListFilter<'_>,
+    ) -> Result<Vec<PrStatus>, PrError> {
+        let limit = if filter.limit == 0 { 30 } else { filter.limit };
+        let limit_str = limit.to_string();
+        let mut args: Vec<&str> = vec!["mr", "list", "--per-page", &limit_str, "--output", "json"];
+        match filter.state.to_ascii_lowercase().as_str() {
+            "merged" => args.push("--merged"),
+            "closed" => args.push("--closed"),
+            "all" => args.push("--all"),
+            _ => {}
+        }
+        let output = run_cli("glab", GLAB_INSTALL_HINT, repo_root, &args)?;
+        if !output.status.success() {
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            return Err(classify_cli_error("glab", &args, &stderr));
+        }
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        parse_glab_mr_list_all_json(&stdout)
+    }
+
+    fn get_pr_by_number(&self, repo_root: &Path, number: u64) -> Result<PrStatus, PrError> {
+        let num_str = number.to_string();
+        let args = ["mr", "view", &num_str, "--output", "json"];
+        let output = run_cli("glab", GLAB_INSTALL_HINT, repo_root, &args)?;
+        if !output.status.success() {
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            return Err(classify_cli_error("glab", &args, &stderr));
+        }
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        parse_glab_mr_view_json(&stdout)
+    }
+
+    fn approve_pr(
+        &self,
+        repo_root: &Path,
+        number: u64,
+        comment: Option<&str>,
+    ) -> Result<(), PrError> {
+        let num_str = number.to_string();
+        let args = ["mr", "approve", &num_str];
+        let output = run_cli("glab", GLAB_INSTALL_HINT, repo_root, &args)?;
+        if !output.status.success() {
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            return Err(classify_cli_error("glab", &args, &stderr));
+        }
+        if let Some(msg) = comment {
+            let note_args = ["mr", "note", &num_str, "--message", msg];
+            let note_out = run_cli("glab", GLAB_INSTALL_HINT, repo_root, &note_args)?;
+            if !note_out.status.success() {
+                let stderr = String::from_utf8_lossy(&note_out.stderr);
+                return Err(classify_cli_error("glab", &note_args, &stderr));
+            }
+        }
+        Ok(())
+    }
+
+    fn open_pr_by_number(&self, repo_root: &Path, number: u64) -> Result<(), PrError> {
+        let num_str = number.to_string();
+        let args = ["mr", "view", &num_str, "--web"];
+        let output = run_cli("glab", GLAB_INSTALL_HINT, repo_root, &args)?;
+        if !output.status.success() {
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            return Err(classify_cli_error("glab", &args, &stderr));
+        }
+        Ok(())
+    }
+
+    fn merge_pr_by_number(
+        &self,
+        repo_root: &Path,
+        number: u64,
+        strategy: MergeStrategy,
+        delete_remote: bool,
+    ) -> Result<PrInfo, PrError> {
+        let status = self.get_pr_by_number(repo_root, number)?;
+        let num_str = number.to_string();
+        glab_merge_target(repo_root, &num_str, strategy, delete_remote)?;
+        Ok(PrInfo {
+            number: status.number,
+            url: status.url,
+            branch: status.branch,
+            base: status.base,
+            state: PrState::Merged,
+            draft: false,
+        })
     }
 }
 

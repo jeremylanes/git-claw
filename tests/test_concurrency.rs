@@ -38,6 +38,7 @@ fn test_concurrent_slot_allocation_stress() {
                 allocated_at: "1000".to_string(),
                 issue_number: None,
                 issue_title: None,
+                pr_number: None,
             });
 
             registry

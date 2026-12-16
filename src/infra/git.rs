@@ -786,6 +786,40 @@ pub fn git_current_branch(repo_root: &Path) -> Result<Option<String>, GitError> 
     }
 }
 
+/// Fetches a refspec from `remote` (`git fetch <remote> <refspec>`).
+///
+/// Used to materialize a forge Pull Request or Merge Request ref into a local branch
+/// before attaching a review worktree.
+///
+/// # Examples
+///
+/// ```no_run
+/// use std::path::Path;
+/// use git_claw::infra::git::git_fetch_refspec;
+///
+/// # fn run() -> Result<(), git_claw::infra::error::GitError> {
+/// git_fetch_refspec(Path::new("."), "origin", "+refs/pull/21/head:refs/heads/pr/21")?;
+/// # Ok(())
+/// # }
+/// ```
+pub fn git_fetch_refspec(repo_root: &Path, remote: &str, refspec: &str) -> Result<(), GitError> {
+    let output = Command::new("git")
+        .current_dir(repo_root)
+        .args(["fetch", remote, refspec])
+        .output()
+        .map_err(GitError::ProcessFailed)?;
+
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        return Err(GitError::CommandFailed {
+            command: format!("git fetch {} {}", remote, refspec),
+            message: stderr.trim().to_string(),
+        });
+    }
+
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

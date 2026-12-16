@@ -308,7 +308,7 @@
       <div class="card">
         <div class="card-body">
           <div class="card-title">Shell Hook &amp; Auto-Completion</div>
-          <div class="card-desc">Enable <code>shell-hook</code> for opt-in <code>--cd</code> on start (including <code>issue start</code> / <code>issues start</code>), automatic return to <code>main</code> on finish, spike drop, <code>pr sync</code>, and <code>pr merge</code> (including aliases <code>pull-request</code> / <code>mr</code>), and automatic <code>.env.worktree</code> activation (exporting slot ports, <code>CLAW_DEFAULT_PORT</code>, and <code>CLAW_PYTHONPATH</code> for zero-config Django/Python port adaptation). Also generate completions for Fish, Bash, or Zsh.</div>
+          <div class="card-desc">Enable <code>shell-hook</code> for opt-in <code>--cd</code> on start (including <code>issue start</code> / <code>issues start</code> and <code>pr checkout</code> / <code>mr checkout</code>), automatic return to <code>main</code> on finish, spike drop, <code>pr sync</code>, and <code>pr merge</code> (including aliases <code>pull-request</code> / <code>mr</code>), and automatic <code>.env.worktree</code> activation (exporting slot ports, <code>CLAW_DEFAULT_PORT</code>, and <code>CLAW_PYTHONPATH</code> for zero-config Django/Python port adaptation). Also generate completions for Fish, Bash, or Zsh.</div>
         </div>
         <div class="card-command">
           <div class="cmd-box">
@@ -454,6 +454,22 @@
 
       <div class="card">
         <div class="card-body">
+          <div class="card-title">Review Teammate PRs (List, Checkout &amp; Approve)</div>
+          <div class="card-desc">
+            <code>pr list</code> lists repository PRs/MRs across all authors even with zero local worktrees. <code>pr checkout &lt;num&gt;</code> fetches the PR ref into a fully isolated review worktree (slot, shifted ports, <code>.env.worktree</code>, <code>pr_number</code>), and <code>pr approve</code> / <code>pr merge &lt;num&gt;</code> / <code>pr open &lt;num&gt;</code> work both from a review worktree and directly from <code>main</code>.
+          </div>
+        </div>
+        <div class="card-command">
+          <div class="cmd-box">
+            <span class="prompt">$</span>git claw pr list <span class="arg">--state open</span><br />
+            <span class="prompt">$</span>git claw pr checkout <span class="arg">21 --cd</span><br />
+            <span class="prompt">$</span>git claw pr approve <span class="arg">21 -c "LGTM"</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-body">
           <div class="card-title">Create, Inspect &amp; Open PRs</div>
           <div class="card-desc">
             <code>pr create</code> blocks <code>spike/</code> branches, runs <code>[hooks].pre_pr</code> (override with <code>--force</code>), pushes with upstream tracking, auto-links <code>Closes #&lt;id&gt;</code> and defaults title on issue-linked worktrees, and creates or reuses an open PR idempotently. <code>pr status</code> is strictly read-only across one or all active non-spike worktrees.
@@ -559,7 +575,7 @@
         <div class="card-body">
           <div class="card-title">Machine-Readable JSON Output</div>
           <div class="card-desc">
-            Pass <code>--json</code> to <code>list</code>, <code>start</code>, <code>issue list|view|start</code>, <code>publish</code>, <code>pr create|status|sync|merge</code>, <code>finish</code>, <code>spike drop</code>, or <code>init --yes</code>. Hook and diagnostic output stays off stdout so callers can parse stdout cleanly.
+            Pass <code>--json</code> to <code>list</code>, <code>start</code>, <code>issue list|view|start</code>, <code>publish</code>, <code>pr list|checkout|approve|create|status|sync|merge</code>, <code>finish</code>, <code>spike drop</code>, or <code>init --yes</code>. Hook and diagnostic output stays off stdout so callers can parse stdout cleanly.
           </div>
         </div>
         <div class="card-command">
@@ -675,6 +691,18 @@
                 <td>Push worktree branch to remote with upstream tracking</td>
               </tr>
               <tr style="border-bottom: 1px solid var(--card-border);">
+                <td style="padding: 8px 0; font-family: var(--font-mono); color: var(--accent);">git claw pr list [--state open|closed|merged|all] [--limit &lt;n&gt;] [--remote &lt;r&gt;] [--json]</td>
+                <td>List repository PRs/MRs across all authors (read-only)</td>
+              </tr>
+              <tr style="border-bottom: 1px solid var(--card-border);">
+                <td style="padding: 8px 0; font-family: var(--font-mono); color: var(--accent);">git claw pr checkout &lt;number&gt; [--name &lt;slug&gt;] [--isolated] [--cd] [--remote &lt;r&gt;] [--json]</td>
+                <td>Fetch PR/MR into an isolated review worktree</td>
+              </tr>
+              <tr style="border-bottom: 1px solid var(--card-border);">
+                <td style="padding: 8px 0; font-family: var(--font-mono); color: var(--accent);">git claw pr approve [&lt;num|name&gt;] [-c|--comment &lt;msg&gt;] [--remote &lt;r&gt;] [--json]</td>
+                <td>Approve PR/MR by number or from an active/named worktree</td>
+              </tr>
+              <tr style="border-bottom: 1px solid var(--card-border);">
                 <td style="padding: 8px 0; font-family: var(--font-mono); color: var(--accent);">git claw pr create [&lt;name&gt;] [-t &lt;t&gt;] [-b &lt;b&gt;] [--draft] [--base &lt;br&gt;] [--web] [--force] [--json]</td>
                 <td>Run pre_pr hook, push branch, and create/reuse PR or MR (aliases: pull-request, mr)</td>
               </tr>
@@ -687,12 +715,12 @@
                 <td>Clean up merged PR worktrees, release slots, run post_finish, and pull main</td>
               </tr>
               <tr style="border-bottom: 1px solid var(--card-border);">
-                <td style="padding: 8px 0; font-family: var(--font-mono); color: var(--accent);">git claw pr merge [&lt;name&gt;] [--squash|--rebase|--merge] [-k|--keep-remote] [--force] [--json]</td>
-                <td>Merge PR on forge and clean up worktree atomically</td>
+                <td style="padding: 8px 0; font-family: var(--font-mono); color: var(--accent);">git claw pr merge [&lt;num|name&gt;] [--squash|--rebase|--merge] [-k|--keep-remote] [--force] [--json]</td>
+                <td>Merge PR on forge (cleaning up local worktree if present and pulling main)</td>
               </tr>
               <tr style="border-bottom: 1px solid var(--card-border);">
-                <td style="padding: 8px 0; font-family: var(--font-mono); color: var(--accent);">git claw pr open [&lt;name&gt;] [--remote &lt;r&gt;]</td>
-                <td>Open worktree PR/MR in web browser</td>
+                <td style="padding: 8px 0; font-family: var(--font-mono); color: var(--accent);">git claw pr open [&lt;num|name&gt;] [--remote &lt;r&gt;]</td>
+                <td>Open worktree or numbered PR/MR in web browser</td>
               </tr>
               <tr style="border-bottom: 1px solid var(--card-border);">
                 <td style="padding: 8px 0; font-family: var(--font-mono); color: var(--accent);">git claw finish [&lt;name&gt;] [--force] [-k|--keep-remote] [--json]</td>

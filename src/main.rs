@@ -178,6 +178,60 @@ fn handle_pr_action(action: PrAction) {
                 exit_on_error(err);
             }
         }
+        PrAction::List {
+            state,
+            limit,
+            remote,
+            json,
+        } => {
+            let result = workflow::pr_list(
+                workflow::PrListOptions {
+                    state: &state,
+                    limit,
+                    remote: remote.as_deref(),
+                    repo_root: None,
+                },
+                json,
+            );
+            emit_summary(result, json);
+        }
+        PrAction::Checkout {
+            number,
+            name,
+            isolated,
+            cd: _,
+            remote,
+            json,
+        } => {
+            let result = workflow::pr_checkout(
+                workflow::PrCheckoutOptions {
+                    number,
+                    name: name.as_deref(),
+                    isolated,
+                    remote: remote.as_deref(),
+                    repo_root: None,
+                },
+                json,
+            );
+            emit_summary(result, json);
+        }
+        PrAction::Approve {
+            name,
+            comment,
+            remote,
+            json,
+        } => {
+            let result = workflow::pr_approve(
+                workflow::PrApproveOptions {
+                    name: name.as_deref(),
+                    comment: comment.as_deref(),
+                    remote: remote.as_deref(),
+                    repo_root: None,
+                },
+                json,
+            );
+            emit_summary(result, json);
+        }
     }
 }
 

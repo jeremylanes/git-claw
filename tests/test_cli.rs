@@ -291,3 +291,96 @@ fn test_issue_cli_arg_parsing() {
         Cli::try_parse_from_args(["git-claw", "issue", "start", "42", "--type", "spike"]);
     assert!(bad_type.is_err());
 }
+
+#[test]
+fn test_pr_review_subcommands_help_and_arg_parsing() {
+    use git_claw::cli::{Cli, Commands, PrAction};
+
+    let mut pr_help = Command::cargo_bin("git-claw").expect("binary exists");
+    pr_help.args(["pr", "--help"]);
+    pr_help
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("list"))
+        .stdout(predicate::str::contains("checkout"))
+        .stdout(predicate::str::contains("approve"))
+        .stdout(predicate::str::contains("# Examples").not());
+
+    for sub in ["list", "checkout", "approve"] {
+        let mut sub_help = Command::cargo_bin("git-claw").expect("binary exists");
+        sub_help.args(["pr", sub, "--help"]);
+        sub_help
+            .assert()
+            .success()
+            .stdout(predicate::str::contains("# Examples").not());
+    }
+
+    let mut merge_help = Command::cargo_bin("git-claw").expect("binary exists");
+    merge_help.args(["pr", "merge", "--help"]);
+    merge_help
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("Worktree name or PR/MR number"));
+
+    let list = Cli::try_parse_from_args([
+        "git-claw", "pr", "list", "--state", "merged", "--limit", "10", "--json",
+    ])
+    .expect("parses pr list");
+    assert!(matches!(
+        list.command,
+        Some(Commands::Pr {
+            action: PrAction::List {
+                ref state,
+                limit: 10,
+                json: true,
+                ..
+            }
+        }) if state == "merged"
+    ));
+
+    let bad_state = Cli::try_parse_from_args(["git-claw", "pr", "list", "--state", "bogus"]);
+    assert!(bad_state.is_err());
+
+    let checkout = Cli::try_parse_from_args([
+        "git-claw",
+        "mr",
+        "checkout",
+        "21",
+        "--name",
+        "review-21",
+        "--isolated",
+        "--cd",
+        "--remote",
+        "upstream",
+        "--json",
+    ])
+    .expect("parses pr checkout");
+    assert!(matches!(
+        checkout.command,
+        Some(Commands::Pr {
+            action: PrAction::Checkout {
+                number: 21,
+                name: Some(_),
+                isolated: true,
+                cd: true,
+                remote: Some(_),
+                json: true,
+            }
+        })
+    ));
+
+    let approve =
+        Cli::try_parse_from_args(["git-claw", "pr", "approve", "#21", "-c", "LGTM", "--json"])
+            .expect("parses pr approve");
+    assert!(matches!(
+        approve.command,
+        Some(Commands::Pr {
+            action: PrAction::Approve {
+                name: Some(_),
+                comment: Some(_),
+                json: true,
+                ..
+            }
+        })
+    ));
+}

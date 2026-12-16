@@ -24,6 +24,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 ///     allocated_at: "1700000000".to_string(),
 ///     issue_number: Some(42),
 ///     issue_title: Some("Fix login".to_string()),
+///     pr_number: None,
 /// };
 /// assert_eq!(record.issue_number, Some(42));
 /// ```
@@ -39,6 +40,8 @@ pub struct SlotRecord {
     pub issue_number: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub issue_title: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pr_number: Option<u64>,
 }
 
 /// Root JSON object of `slots.json`.
@@ -143,6 +146,7 @@ impl SlotRegistry {
     ///     allocated_at: "1000".to_string(),
     ///     issue_number: None,
     ///     issue_title: None,
+    ///     pr_number: None,
     /// });
     /// if let Some(slot) = registry.find_by_id_mut(1) {
     ///     slot.issue_number = Some(7);
@@ -175,6 +179,7 @@ impl SlotRegistry {
     ///     allocated_at: "1000".to_string(),
     ///     issue_number: Some(42),
     ///     issue_title: Some("Fix login".to_string()),
+    ///     pr_number: None,
     /// });
     /// assert_eq!(registry.find_by_issue(42).unwrap().id, 1);
     /// assert!(registry.find_by_issue(99).is_none());
@@ -183,6 +188,32 @@ impl SlotRegistry {
         self.slots
             .iter()
             .find(|s| s.issue_number == Some(issue_number))
+    }
+
+    /// Finds a slot linked to a forge Pull Request / Merge Request number.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use git_claw::infra::registry::{SlotRecord, SlotRegistry};
+    ///
+    /// let mut registry = SlotRegistry::empty();
+    /// registry.slots.push(SlotRecord {
+    ///     id: 1,
+    ///     name: "pr-21".to_string(),
+    ///     branch_type: "pr".to_string(),
+    ///     branch: "feature/review-me".to_string(),
+    ///     path: "/tmp/pr-21".to_string(),
+    ///     allocated_at: "1000".to_string(),
+    ///     issue_number: None,
+    ///     issue_title: None,
+    ///     pr_number: Some(21),
+    /// });
+    /// assert_eq!(registry.find_by_pr(21).unwrap().id, 1);
+    /// assert!(registry.find_by_pr(99).is_none());
+    /// ```
+    pub fn find_by_pr(&self, pr_number: u64) -> Option<&SlotRecord> {
+        self.slots.iter().find(|s| s.pr_number == Some(pr_number))
     }
 
     /// Returns all currently occupied Slot IDs.

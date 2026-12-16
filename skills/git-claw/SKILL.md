@@ -238,9 +238,31 @@ Returns:
 }
 ```
 
-Open in browser:
+Open in browser (by worktree name or PR number):
 ```bash
-git claw pr open <kebab-case-name>
+git claw pr open <kebab-case-name|number>
+```
+
+### 5b. Review Collaborator Pull Requests (`pr list`, `pr checkout`, `pr approve`)
+
+List repository PRs/MRs across all authors (works even with zero local worktrees):
+```bash
+git claw pr list --state open --limit 30 --json
+```
+
+Fetch a collaborator's PR into a fully isolated review worktree (allocates slot, shifted ports, `.env.worktree`, and persists `pr_number` so `git claw cd <number>` resolves directly):
+```bash
+git claw pr checkout 21 [--name <slug>] [--isolated] [--cd] --json
+```
+
+Approve a PR by number (from `main` or anywhere) or from inside the active review worktree:
+```bash
+git claw pr approve 21 --comment "LGTM" --json
+```
+
+Merge a PR by number directly from `main` (merges on forge and pulls `main --ff-only`, emitting `slot_id: null` when no local worktree exists, or tears down the local review worktree if checked out):
+```bash
+git claw pr merge 21 --squash --json
 ```
 
 ### 6. Local Merge and Clean Up (Without PR)

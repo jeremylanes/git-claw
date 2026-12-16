@@ -68,6 +68,76 @@ pub fn create_worktree(
     Ok(())
 }
 
+/// Creates a new worktree at `worktree_path` attached to an existing local `branch_name`.
+///
+/// Runs `git worktree add <worktree_path> <branch_name>` without `-b`.
+/// Cleans up any partially created directory and prunes worktree metadata on failure.
+///
+/// # Examples
+///
+/// ```no_run
+/// use std::path::Path;
+/// use git_claw::infra::worktree::create_worktree_from_existing_branch;
+///
+/// # fn run() -> Result<(), git_claw::infra::error::WorktreeError> {
+/// create_worktree_from_existing_branch(
+///     Path::new("."),
+///     Path::new("../worktrees/pr-21"),
+///     "pr/21",
+/// )?;
+/// # Ok(())
+/// # }
+/// ```
+pub fn create_worktree_from_existing_branch(
+    repo_root: &Path,
+    worktree_path: &Path,
+    branch_name: &str,
+) -> Result<(), WorktreeError> {
+    if worktree_path.exists() {
+        if !worktree_path.join(".git").exists() {
+            let _ = fs::remove_dir_all(worktree_path);
+        } else {
+            return Err(WorktreeError::DirectoryAlreadyExists(
+                worktree_path.to_string_lossy().to_string(),
+            ));
+        }
+    }
+
+    if let Some(parent) = worktree_path.parent() {
+        fs::create_dir_all(parent)?;
+    }
+
+    let mut cmd = Command::new("git");
+    cmd.current_dir(repo_root);
+    cmd.args([
+        "worktree",
+        "add",
+        &worktree_path.to_string_lossy(),
+        branch_name,
+    ]);
+
+    let output = cmd.output()?;
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+
+        if worktree_path.exists() {
+            let _ = fs::remove_dir_all(worktree_path);
+        }
+
+        let mut prune_cmd = Command::new("git");
+        prune_cmd.current_dir(repo_root);
+        prune_cmd.args(["worktree", "prune"]);
+        let _ = prune_cmd.output();
+
+        return Err(WorktreeError::CreationFailed {
+            path: worktree_path.to_string_lossy().to_string(),
+            message: stderr.trim().to_string(),
+        });
+    }
+
+    Ok(())
+}
+
 /// Removes a worktree via `git worktree remove` (optionally `--force`) and prunes worktree metadata.
 pub fn remove_worktree(
     repo_root: &Path,

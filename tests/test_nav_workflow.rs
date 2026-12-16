@@ -283,3 +283,38 @@ fn test_cd_and_open_resolve_by_issue_number_and_branch() {
         assert!(opened.is_ok(), "open '{}' failed", lookup);
     }
 }
+
+#[test]
+fn test_cd_and_open_resolve_by_pr_number() {
+    use git_claw::infra::git::resolve_git_common_dir;
+    use git_claw::infra::registry::SlotRegistry;
+
+    let (repo_dir, wt_parent) = setup_repo();
+    let repo_path = repo_dir.path();
+
+    let slot_id = start_worktree(StartOptions {
+        branch_type: BranchType::Feature,
+        name: "pr-21",
+        isolated: false,
+        repo_root: Some(repo_path),
+    })
+    .expect("start pr-21");
+
+    let common_dir = resolve_git_common_dir(Some(repo_path)).expect("common dir");
+    let registry_path = common_dir.join("claw/slots.json");
+    let mut registry = SlotRegistry::load_or_empty(&registry_path).expect("load registry");
+    let slot = registry.find_by_id_mut(slot_id).expect("find slot");
+    slot.pr_number = Some(21);
+    registry.save_atomic(&registry_path).expect("save registry");
+
+    let expected_path = wt_parent.path().join("pr-21");
+
+    for lookup in ["21", "#21"] {
+        let resolved = cd_worktree(CdOptions {
+            name: Some(lookup),
+            repo_root: Some(repo_path),
+        })
+        .unwrap_or_else(|e| panic!("cd '{}' failed: {}", lookup, e));
+        assert_eq!(resolved, expected_path);
+    }
+}

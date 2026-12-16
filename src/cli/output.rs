@@ -351,7 +351,7 @@ pub struct PrSyncSummary {
 ///     name: "auth".to_string(),
 ///     branch: "feature/auth".to_string(),
 ///     target_branch: "main".to_string(),
-///     slot_id: 1,
+///     slot_id: Some(1),
 ///     primary_root: "/tmp/repo".to_string(),
 ///     remote_deleted: true,
 ///     main_pulled: true,
@@ -365,10 +365,117 @@ pub struct PrMergeSummary {
     pub name: String,
     pub branch: String,
     pub target_branch: String,
-    pub slot_id: u32,
+    pub slot_id: Option<u32>,
     pub primary_root: String,
     pub remote_deleted: bool,
     pub main_pulled: bool,
+}
+
+/// Structured PR/MR row emitted inside `git-claw pr list --json`.
+///
+/// # Examples
+///
+/// ```
+/// use git_claw::cli::output::PrListItem;
+///
+/// let item = PrListItem {
+///     number: 21,
+///     title: "Add team PR review".to_string(),
+///     author: "alice".to_string(),
+///     branch: "feature/team-review".to_string(),
+///     base: "main".to_string(),
+///     state: "OPEN".to_string(),
+///     review_decision: "REVIEW_REQUIRED".to_string(),
+///     checks_state: "PASSING".to_string(),
+///     url: "https://github.com/acme/repo/pull/21".to_string(),
+/// };
+/// assert_eq!(item.number, 21);
+/// ```
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct PrListItem {
+    pub number: u64,
+    pub title: String,
+    pub author: String,
+    pub branch: String,
+    pub base: String,
+    pub state: String,
+    pub review_decision: String,
+    pub checks_state: String,
+    pub url: String,
+}
+
+/// Structured output emitted by `git-claw pr list --json`.
+///
+/// # Examples
+///
+/// ```
+/// use git_claw::cli::output::PrListSummary;
+///
+/// let summary = PrListSummary { pull_requests: vec![] };
+/// assert!(summary.pull_requests.is_empty());
+/// ```
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct PrListSummary {
+    pub pull_requests: Vec<PrListItem>,
+}
+
+/// Structured output emitted by `git-claw pr checkout --json`.
+///
+/// # Examples
+///
+/// ```
+/// use git_claw::cli::output::PrCheckoutSummary;
+/// use std::collections::BTreeMap;
+///
+/// let summary = PrCheckoutSummary {
+///     number: 21,
+///     title: "Add team PR review".to_string(),
+///     author: "alice".to_string(),
+///     url: "https://github.com/acme/repo/pull/21".to_string(),
+///     slot_id: 1,
+///     name: "pr-21".to_string(),
+///     branch: "feature/team-review".to_string(),
+///     path: "/tmp/wt/pr-21".to_string(),
+///     ports: BTreeMap::new(),
+///     test_database: Some("test_repo_slot_1".to_string()),
+/// };
+/// assert_eq!(summary.number, 21);
+/// ```
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct PrCheckoutSummary {
+    pub number: u64,
+    pub title: String,
+    pub author: String,
+    pub url: String,
+    pub slot_id: u32,
+    pub name: String,
+    pub branch: String,
+    pub path: String,
+    pub ports: BTreeMap<String, u16>,
+    pub test_database: Option<String>,
+}
+
+/// Structured output emitted by `git-claw pr approve --json`.
+///
+/// # Examples
+///
+/// ```
+/// use git_claw::cli::output::PrApproveSummary;
+///
+/// let summary = PrApproveSummary {
+///     number: 21,
+///     url: "https://github.com/acme/repo/pull/21".to_string(),
+///     branch: "feature/team-review".to_string(),
+///     approved: true,
+/// };
+/// assert!(summary.approved);
+/// ```
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct PrApproveSummary {
+    pub number: u64,
+    pub url: String,
+    pub branch: String,
+    pub approved: bool,
 }
 
 /// Structured forge issue row emitted inside `git-claw issue list --json`.
@@ -709,6 +816,126 @@ pub fn print_pr_status_table(items: &[PrStatusItem]) {
             styled_checks,
             item.mergeable,
             url_str.bright_black(),
+        );
+    }
+}
+
+/// Prints repository Pull Requests / Merge Requests in an aligned ASCII table.
+///
+/// # Examples
+///
+/// ```
+/// use git_claw::cli::output::{print_pr_list_table, PrListItem};
+///
+/// print_pr_list_table(&[PrListItem {
+///     number: 21,
+///     title: "Add team PR review".to_string(),
+///     author: "alice".to_string(),
+///     branch: "feature/team-review".to_string(),
+///     base: "main".to_string(),
+///     state: "OPEN".to_string(),
+///     review_decision: "REVIEW_REQUIRED".to_string(),
+///     checks_state: "PASSING".to_string(),
+///     url: "https://github.com/acme/repo/pull/21".to_string(),
+/// }]);
+/// ```
+pub fn print_pr_list_table(items: &[PrListItem]) {
+    if items.is_empty() {
+        println!("No pull requests found.");
+        return;
+    }
+
+    let pr_header = "PR";
+    let state_header = "STATE";
+    let author_header = "AUTHOR";
+    let branch_header = "BRANCH";
+    let checks_header = "CHECKS";
+    let review_header = "REVIEW";
+    let title_header = "TITLE";
+
+    let pr_labels: Vec<String> = items.iter().map(|i| format!("#{}", i.number)).collect();
+    let author_labels: Vec<&str> = items
+        .iter()
+        .map(|i| {
+            if i.author.is_empty() {
+                "-"
+            } else {
+                i.author.as_str()
+            }
+        })
+        .collect();
+
+    let pr_w = pr_labels
+        .iter()
+        .map(|s| s.len())
+        .max()
+        .unwrap_or(0)
+        .max(pr_header.len());
+    let state_w = items
+        .iter()
+        .map(|i| i.state.len())
+        .max()
+        .unwrap_or(0)
+        .max(state_header.len());
+    let author_w = author_labels
+        .iter()
+        .map(|s| s.len())
+        .max()
+        .unwrap_or(0)
+        .max(author_header.len());
+    let branch_w = items
+        .iter()
+        .map(|i| i.branch.len())
+        .max()
+        .unwrap_or(0)
+        .max(branch_header.len());
+    let checks_w = items
+        .iter()
+        .map(|i| i.checks_state.len())
+        .max()
+        .unwrap_or(0)
+        .max(checks_header.len());
+    let review_w = items
+        .iter()
+        .map(|i| i.review_decision.len())
+        .max()
+        .unwrap_or(0)
+        .max(review_header.len());
+
+    println!(
+        "{:<pr_w$}  {:<state_w$}  {:<author_w$}  {:<branch_w$}  {:<checks_w$}  {:<review_w$}  {}",
+        pr_header.bold(),
+        state_header.bold(),
+        author_header.bold(),
+        branch_header.bold(),
+        checks_header.bold(),
+        review_header.bold(),
+        title_header.bold(),
+    );
+
+    for (idx, item) in items.iter().enumerate() {
+        let styled_state = match item.state.as_str() {
+            "OPEN" => item.state.green(),
+            "DRAFT" => item.state.yellow(),
+            "MERGED" => item.state.magenta(),
+            "CLOSED" => item.state.red(),
+            _ => item.state.bright_black(),
+        };
+        let styled_checks = match item.checks_state.as_str() {
+            "PASSING" => item.checks_state.green(),
+            "PENDING" => item.checks_state.yellow(),
+            "FAILING" => item.checks_state.red(),
+            _ => item.checks_state.bright_black(),
+        };
+        println!(
+            "{:<pr_w$}  {:<state_w$}  {:<author_w$}  {:<branch_w$}  {:<checks_w$}  {:<review_w$}  {}",
+            pr_labels[idx].cyan(),
+            styled_state,
+            author_labels[idx],
+            item.branch,
+            styled_checks,
+            item.review_decision,
+            item.title,
         );
     }
 }

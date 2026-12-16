@@ -107,6 +107,45 @@ claw() {
                 cd "$dest" || return $?
             fi
         fi
+    elif [ "$2" = "checkout" ] && { [ "$1" = "pr" ] || [ "$1" = "pull-request" ] || [ "$1" = "mr" ]; }; then
+        local target_name=""
+        local custom_name=""
+        local should_cd=0
+        local skip_next=""
+        local arg_idx=0
+        for arg in "$@"; do
+            arg_idx=$((arg_idx + 1))
+            if [ $arg_idx -le 2 ]; then
+                continue
+            fi
+            if [ "$skip_next" = "name" ]; then
+                custom_name="$arg"
+                skip_next=""
+                continue
+            elif [ -n "$skip_next" ]; then
+                skip_next=""
+                continue
+            fi
+            case "$arg" in
+                --cd) should_cd=1 ;;
+                --name) skip_next="name" ;;
+                --name=*) custom_name="${arg#--name=}" ;;
+                --remote) skip_next="val" ;;
+                --remote=*) ;;
+                -*) ;;
+                *) [ -z "$target_name" ] && target_name="$arg" ;;
+            esac
+        done
+        command git-claw "$@" || return $?
+        local cd_target="$target_name"
+        [ -n "$custom_name" ] && cd_target="$custom_name"
+        if [ $should_cd -eq 1 ] && [ -n "$cd_target" ]; then
+            local dest
+            dest="$(command git-claw cd "$cd_target")" || return $?
+            if [ -n "$dest" ]; then
+                cd "$dest" || return $?
+            fi
+        fi
     elif [ "$1" = "finish" ] || [ "$2" = "finish" ] || { [ "$1" = "spike" ] && [ "$2" = "drop" ]; } || { { [ "$1" = "pr" ] || [ "$1" = "pull-request" ] || [ "$1" = "mr" ]; } && { [ "$2" = "sync" ] || [ "$2" = "merge" ]; }; }; then
         local main_dest
         main_dest="$(command git-claw cd main 2>/dev/null || command git-claw cd 2>/dev/null)"
@@ -358,6 +397,51 @@ function claw
                     case "--type" "-t" "--remote"
                         set skip_next "val"
                     case "--type=*" "-t=*" "--remote=*" "-*"
+                    case "*"
+                        if test -z "$target_name"
+                            set target_name $arg
+                        end
+                end
+            end
+        end
+        command git-claw $argv
+        set -l ret $status
+        set -l cd_target $target_name
+        if test -n "$custom_name"
+            set cd_target $custom_name
+        end
+        if test $ret -eq 0; and test $should_cd -eq 1; and test -n "$cd_target"
+            set -l dest (command git-claw cd $cd_target)
+            if test $status -eq 0; and test -n "$dest"
+                builtin cd "$dest"
+            end
+        end
+        return $ret
+    else if test (count $argv) -ge 2; and test "$argv[2]" = "checkout"; and contains -- "$argv[1]" pr pull-request mr
+        set -l target_name ""
+        set -l custom_name ""
+        set -l should_cd 0
+        set -l skip_next ""
+        if test (count $argv) -ge 3
+            for arg in $argv[3..-1]
+                if test "$skip_next" = "name"
+                    set custom_name $arg
+                    set skip_next ""
+                    continue
+                else if test -n "$skip_next"
+                    set skip_next ""
+                    continue
+                end
+                switch $arg
+                    case "--cd"
+                        set should_cd 1
+                    case "--name"
+                        set skip_next "name"
+                    case "--name=*"
+                        set custom_name (string replace -r '^--name=' '' -- "$arg")
+                    case "--remote"
+                        set skip_next "val"
+                    case "--remote=*" "-*"
                     case "*"
                         if test -z "$target_name"
                             set target_name $arg

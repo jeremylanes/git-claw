@@ -31,9 +31,11 @@ pub use issue::{
 pub use list::{list_worktrees, list_worktrees_summary, list_worktrees_with_output};
 pub use nav::{cd_worktree, open_worktree, CdOptions, OpenOptions};
 pub use pr::{
-    ensure_issue_closing_reference, pr_create, pr_create_with_provider, pr_merge,
-    pr_merge_with_provider, pr_open, pr_open_with_provider, pr_status, pr_status_with_provider,
-    pr_sync, pr_sync_with_provider, PrCreateOptions, PrMergeOptions, PrOpenOptions,
+    ensure_issue_closing_reference, parse_pr_number_arg, pr_approve, pr_approve_with_provider,
+    pr_checkout, pr_checkout_with_provider, pr_create, pr_create_with_provider, pr_list,
+    pr_list_with_provider, pr_merge, pr_merge_with_provider, pr_open, pr_open_with_provider,
+    pr_status, pr_status_with_provider, pr_sync, pr_sync_with_provider, PrApproveOptions,
+    PrCheckoutOptions, PrCreateOptions, PrListOptions, PrMergeOptions, PrOpenOptions,
     PrStatusOptions, PrSyncOptions,
 };
 pub use publish::{
