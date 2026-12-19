@@ -2,8 +2,8 @@
 
 **Date:** 2026-10-10  
 **Status:** Approved  
-**Author:** John (Product Manager 📋)  
-**Trigger:** User request for shell auto-completion: *"cool, ce qui me manque maintenent c'est l'auto-completion"*. Active shell environment is Fish (`~/.config/fish/completions/`), with broader team support needed for Bash, Zsh, PowerShell, and Elvish.
+**Author:** John (Product Manager)  
+**Trigger:** User request for shell auto-completion. Active shell environment is Fish (`~/.config/fish/completions/`), with broader team support needed for Bash, Zsh, PowerShell, and Elvish.
 
 ---
 
