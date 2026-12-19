@@ -1,5 +1,11 @@
 # Changelog
 
+## [v0.10.1] - 2026-12-19
+
+### Other Changes
+
+- translate remaining French quote in BMAD change proposal to English
+
 ## [v0.10.0] - 2026-12-16
 
 ### Features
